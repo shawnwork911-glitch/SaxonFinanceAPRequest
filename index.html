@@ -702,6 +702,15 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
     }
     #notif-list { max-height: calc(100vh - var(--topbar-h, 60px) - 90px); }
   }
+  /* ---- AR Requests (Stock Out) ---- */
+  #ar-overlay { display: none; position: fixed; inset: 0; background: rgba(22,32,43,0.55); align-items: flex-start; justify-content: center; z-index: 250; overflow-y: auto; padding: 40px 16px; }
+  #ar-card { background: var(--panel); border-radius: 10px; width: 100%; max-width: 980px; padding: 26px 28px 22px; box-shadow: 0 12px 50px rgba(0,0,0,0.3); }
+  #ar-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 6px; gap: 12px; }
+  #ar-head h2 { font-size: 18px; }
+  #ar-close-btn { font-size: 12.5px; background: transparent; color: var(--sub); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; flex: none; }
+  #ar-confirm-overlay { display: none; position: fixed; inset: 0; z-index: 270; background: rgba(10,16,20,.6); align-items: flex-start; justify-content: center; padding: 60px 16px; overflow-y: auto; }
+  #ar-so-list option { padding: 5px 8px; }
+  #ar-so-list { height: auto; }
 </style>
 </head>
 <body>
@@ -750,6 +759,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   <div class="grp">Requests</div>
   <button class="tab-btn active" data-view="new" onclick="switchTab('new')"><span class="ico">&#43;</span>New Request</button>
   <button class="tab-btn" data-view="mine" onclick="switchTab('mine')"><span class="ico">&#9776;</span>My Requests <span class="count zero" id="count-mine">0</span></button>
+  <button class="tab-btn" data-view="ar" id="tab-ar" onclick="switchTab('ar')"><span class="ico">&#8599;</span>AR Requests (Stock Out) <span class="count zero" id="count-ar">0</span></button>
   <div class="grp">Review</div>
   <button class="tab-btn" data-view="approvals" id="tab-approvals" style="display:none;" onclick="switchTab('approvals')"><span class="ico">&#10003;</span>Approvals <span class="count zero" id="count-approvals">0</span></button>
   <button class="tab-btn" data-view="finance" id="tab-finance" style="display:none;" onclick="switchTab('finance')"><span class="ico">&#36;</span>Finance Queue <span class="count zero" id="count-finance">0</span></button>
@@ -933,6 +943,70 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   </div>
 
   <!-- ============ FINANCE QUEUE ============ -->
+  <!-- ============ AR REQUESTS (STOCK OUT) ============ -->
+  <div class="view" id="view-ar">
+    <div id="ar-error"></div>
+    <div class="card ar-needs-list" id="ar-new-card">
+      <div class="card-head">
+        <div>
+          <h2>New AR Request (Stock Out)</h2>
+          <div class="muted small">Pick a Deal Order sales order that has been shipped in Business Central but not yet invoiced. Finance checks it, sets the dates and payment terms, and posts the sales invoice.</div>
+        </div>
+      </div>
+      <div class="field-row">
+        <label class="field-label">Sales order <span class="req">*</span></label>
+        <input type="search" class="kw-search" style="width:100%;" id="ar-so-search" placeholder="Search order, deal ID, customer or company" oninput="arRenderPicker()" autocomplete="off">
+        <select class="text-field" id="ar-so-list" size="7" style="margin-top:6px;" onchange="arPick()"></select>
+        <div class="field-hint" id="ar-so-note"></div>
+      </div>
+      <div id="ar-preview"></div>
+      <div class="field-row" style="margin-top:10px;">
+        <label class="field-label">Note for Finance</label>
+        <textarea class="text-field" id="ar-note" placeholder="Anything Finance should know (optional)."></textarea>
+      </div>
+      <div class="field-row" style="margin-top:10px;">
+        <label class="field-label">Attachments</label>
+        <input type="file" multiple onchange="arAddFiles(this, 'files')">
+        <div class="file-chip-list" id="ar-chips"></div>
+        <div class="field-hint">For example the signed delivery order. Files are uploaded to SharePoint when you submit.</div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-ghost" onclick="arRefresh()">Refresh orders</button>
+        <button type="button" class="btn btn-primary" id="ar-btn-submit" onclick="arSubmit(this)">Submit to Finance</button>
+      </div>
+    </div>
+
+    <div class="card ar-needs-list">
+      <div class="card-head"><h2>My AR requests</h2></div>
+      <table class="data-table">
+        <thead><tr><th>Request</th><th>Sales order</th><th>Customer</th><th>Amount</th><th>Status</th><th>Submitted</th><th>Sales invoice</th></tr></thead>
+        <tbody id="ar-mine-body"></tbody>
+      </table>
+    </div>
+
+    <div class="card ar-needs-list ar-finance-only" style="display:none;">
+      <div class="toolbar-row">
+        <h2 style="margin:0;">AR requests – Finance</h2>
+        <div class="filters">
+          <input type="search" class="kw-search" id="ar-fin-search" placeholder="Search request, order, customer or invoice" oninput="arRenderFinance()" autocomplete="off">
+          <select class="filter-select" id="ar-fin-filter" onchange="arRenderFinance()">
+            <option value="open">Awaiting Finance / more info</option>
+            <option value="Pending Finance">Pending Finance</option>
+            <option value="Pending – More Info Needed">Pending – More Info Needed</option>
+            <option value="Processed">Processed (posted)</option>
+            <option value="Rejected by Finance">Rejected by Finance</option>
+            <option value="">All</option>
+          </select>
+          <button type="button" class="btn btn-ghost" onclick="arRefresh()">Refresh</button>
+        </div>
+      </div>
+      <table class="data-table">
+        <thead><tr><th>Request</th><th>Sales order</th><th>Customer</th><th>Amount</th><th>Status</th><th>Submitted</th><th>Sales invoice</th></tr></thead>
+        <tbody id="ar-fin-body"></tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- ============ DEAL ORDERS (Finance) ============ -->
   <div class="view" id="view-dealorders">
     <div class="card">
@@ -959,7 +1033,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
       <div class="dlo-scroll">
       <table class="data-table dlo-table">
         <colgroup><col class="c-order"><col class="c-deal"><col class="c-party"><col class="c-company"><col class="c-created"><col class="c-notice"><col class="c-bc"><col class="c-ap"><col class="c-files"><col class="c-act"></colgroup>
-        <thead><tr><th>Order</th><th>Deal ID</th><th>Counterparty</th><th>BC company</th><th>Created</th><th>Notice from user</th><th>BC posting status</th><th>AP request</th><th>Files</th><th></th></tr></thead>
+        <thead><tr><th>Order</th><th>Deal ID</th><th>Counterparty</th><th>BC company</th><th>Created</th><th>Notice from user</th><th>BC posting status</th><th>AP / AR request</th><th>Files</th><th></th></tr></thead>
         <tbody id="dlo-table-body"></tbody>
       </table>
       </div>
@@ -1218,6 +1292,16 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
       <button type="button" id="modal-close-btn" onclick="closeModal()">Close</button>
     </div>
     <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="ar-overlay">
+  <div id="ar-card">
+    <div id="ar-head">
+      <h2 id="ar-title">AR request</h2>
+      <button type="button" id="ar-close-btn" onclick="arCloseModal()">Close</button>
+    </div>
+    <div id="ar-body"></div>
   </div>
 </div>
 
@@ -3455,14 +3539,15 @@ function dloRender(){
   const body = document.getElementById('dlo-table-body');
   body.innerHTML = rows.length ? rows.map(r => {
     const ap = r.type === 'PO' ? dloApRequests(r.no) : null;
-    const apCell = r.type === 'SO' ? '<span class="muted small">Sales – no AP request</span>'
+    const apCell = r.type === 'SO' ? ''
       : ap.length ? ap.map(a => escapeHtml(a.requestId) + ' ' + statusPill(a.status)).join('<br>') : '<span class="muted small">No AP request quotes this PO yet</span>';
+    const apCellFinal = r.type === 'SO' ? arSoCellHtml(r) : apCell;
     const linkMap = dloLinkMap(r);
     const files = dloFileNames(r.files).map(n => linkMap.has(n) ? '<div><a href="' + escapeHtml(linkMap.get(n)) + '" target="_blank" rel="noopener" title="Open in SharePoint">' + escapeHtml(n) + '</a></div>' : '<div><a href="#" data-dlo-file="' + encodeURIComponent(n) + '" data-dlo-row="' + escapeHtml(r.id) + '" title="Open in SharePoint">' + escapeHtml(n) + '</a></div>').join('') + (r.pending ? '<div><span class="status-pill bc-pill-bad">Not in BC yet: ' + escapeHtml(r.pending) + '</span></div>' : '');
     const action = dloWaiting(r) ? '<button type="button" class="btn btn-ghost" onclick="dloMarkHandled(\'' + r.id + '\', this)">Mark as handled</button>' : '';
     return '<tr style="cursor:default;"><td><b>' + escapeHtml(r.no) + '</b> <span class="muted small">' + (r.type === 'PO' ? 'Purchase' : 'Sales') + '</span></td><td>' + escapeHtml(r.ref) +
       '</td><td>' + escapeHtml(r.party) + '</td><td>' + escapeHtml(r.company) + '</td><td>' + (r.date ? fmtDate(r.date) : '') +
-      '</td><td>' + dloNoticeCell(r) + '</td><td>' + pill(r) + '</td><td>' + apCell + '</td><td class="small">' + files + '</td><td>' + action + '</td></tr>';
+      '</td><td>' + dloNoticeCell(r) + '</td><td>' + pill(r) + '</td><td>' + apCellFinal + '</td><td class="small">' + files + '</td><td>' + action + (r.type === 'SO' ? arSoActionHtml(r) : '') + '</td></tr>';
   }).join('') : '<tr class="empty-row"><td colspan="10">' + (DLO.loaded ? 'No deal orders match.' : 'Loading…') + '</td></tr>';
 }
 
@@ -3630,6 +3715,7 @@ function switchTab(view){
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   if (view === 'dealorders') dloShow();
+  if (view === 'ar') arShow();
 }
 function setupRoleUI(){
   const badgesEl = document.getElementById('role-badges');
@@ -5775,6 +5861,7 @@ async function showSignedInUI(){
     updatePoBoxVisibility();
     if (isAdminUser()) renderAdminTab();
     await refreshAll();
+    try { await arInit(); } catch (e) { /* the AR tab shows its own setup message */ }
   } catch (e) {
     showToast('Setup error: ' + e.message, 'error');
     setupRoleUI(); // still show whatever role info we have (falls back to hardcoded defaults)
@@ -6546,6 +6633,780 @@ function markAllNotificationsRead(){
   }
 })();
 </script>
+<script>
+/* =====================================================================
+   AR REQUESTS (STOCK OUT)
+   ---------------------------------------------------------------------
+   Flow:  requester picks a Deal Order Sales Order (SO) that has been shipped in BC but not yet invoiced
+          -> request goes straight to Finance (no department approver)
+          -> Finance opens it: the SO is read live from BC (customer, currency, VAT group, bill-to address,
+             shipped-not-invoiced lines); Finance edits Payment Terms, Document Date, Posting Date and VAT Date;
+             the Due Date is worked out from the payment terms (same rules + holiday calendar as AP)
+          -> "Save to BC" writes those values onto the SO header (not posted)
+          -> "Post in BC" shows a confirmation box (VAT group, currency, address, dates, amounts) and posts the
+             INVOICE ONLY (nothing is shipped) through the Saxon Portal API extension's postInvoiceOnly action
+          -> the posted sales invoice is found in BC by its order number; Finance downloads its PDF from here.
+   One SO per request. Data lives in the SharePoint list "Finance AR Record" (see AR_Setup_Note.md).
+   Needs the Saxon Portal API BC extension v1.9 (salesOrderPostingExts / salesShipmentExts API pages).
+   Reuses from the AP app: graphFetch, bcFetch/bcStd, bcCompanies, bcTerms, calcDueDate, PUBLIC_HOLIDAYS,
+   paymentTermOptionsHtml, sendGraphMail, financeMembers, the Deal Orders data (DLO) and upload helpers.
+   ===================================================================== */
+const AR_CONFIG = {
+  listName: 'Finance AR Record',
+  folderRoot: 'AR',                       // attachments: <DOC_LIBRARY_ROOT>/AR/<Entity>/<Customer>/<RequestId>
+  api: { publisher: 'saxon', group: 'portal', version: 'v1.0', header: 'salesOrderPostingExts', shipments: 'salesShipmentExts' },
+  amountTolerance: 0.05                   // request vs BC difference allowed (rounding)
+};
+const AR_STATUS = { PENDING: 'Pending Finance', INFO: 'Pending – More Info Needed', REJECTED: 'Rejected by Finance', PROCESSED: 'Processed' };
+const AR_STATUS_CLASS = {
+  [AR_STATUS.PENDING]: 'status-pending-finance', [AR_STATUS.INFO]: 'status-pending-info',
+  [AR_STATUS.REJECTED]: 'status-rejected-finance', [AR_STATUS.PROCESSED]: 'status-processed'
+};
+/* SharePoint column display name -> record key. Every column is text (Note, DocumentLinks, FinanceComments, BCNotes, HistoryLog = multiple lines). */
+const AR_FIELDS = {
+  Title: 'title', RequestID: 'requestId', Status: 'status', SONo: 'soNo', BCCompany: 'bcCompany', Entity: 'entity',
+  Customer: 'customer', DealRef: 'dealRef', Currency: 'currency', Amount: 'amount', ShipQty: 'shipQty',
+  RequestorName: 'requestorName', RequestorEmail: 'requestorEmail', SubmittedDate: 'submittedDate',
+  Note: 'note', DocumentLinks: 'documentLinks',
+  PaymentTerms: 'paymentTerms', DocumentDate: 'documentDate', PostingDate: 'postingDate', VATDate: 'vatDate', DueDate: 'dueDate',
+  FinanceReviewer: 'financeReviewer', FinanceDecisionDate: 'financeDecisionDate', FinanceComments: 'financeComments',
+  BCStatus: 'bcStatus', BCNotes: 'bcNotes', InvoiceNo: 'invoiceNo', PostedDate: 'postedDate', PostedBy: 'postedBy', HistoryLog: 'historyLog'
+};
+const AR = { listId: null, colMap: null, ready: false, items: [], loaded: false, loading: false, error: '', sel: null, files: [], reFiles: [], ctx: null, pending: null };
+
+const arNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const arNum = v => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0;
+const arMoney = n => Math.round(n * 100) / 100;
+const arToday = () => toDateInputValue(new Date());
+const arValidDate = v => (v && v !== '0001-01-01') ? String(v).slice(0, 10) : '';
+const arExtOn = () => !!AR_CONFIG.api.publisher;
+function arStatusPill(s){ return '<span class="status-pill ' + (AR_STATUS_CLASS[s] || 'status-draft') + '">' + escapeHtml(s || '') + '</span>'; }
+function arGenId(){
+  const d = new Date();
+  const ymd = d.getFullYear().toString() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  return 'AR-' + ymd + '-' + Math.random().toString(36).slice(2, 6);
+}
+
+/* ---------- SharePoint list ---------- */
+async function arInit(){
+  AR.error = ''; AR.ready = false; AR.loading = true;
+  try {
+    if (!siteId) await resolveSiteAndList();
+    const lists = await graphFetch('/sites/' + siteId + "/lists?$filter=displayName eq '" + encodeURIComponent(AR_CONFIG.listName) + "'");
+    if (!lists.value.length) throw new Error('The SharePoint list "' + AR_CONFIG.listName + '" was not found on ' + SP_SITE_PATH + '. Create it first (see AR_Setup_Note.md).');
+    AR.listId = lists.value[0].id;
+    const cols = await graphFetch('/sites/' + siteId + '/lists/' + AR.listId + '/columns?$select=name,displayName,hidden,readOnly');
+    const map = {};
+    (cols.value || []).forEach(c => { if (!c.readOnly) map[c.displayName] = c.name; });
+    AR.colMap = map;
+    const missing = Object.keys(AR_FIELDS).filter(d => !map[d]);
+    if (missing.length) throw new Error('The list "' + AR_CONFIG.listName + '" is missing these columns: ' + missing.join(', ') + '.');
+    AR.ready = true;
+    await arLoadItems();
+  } catch (e) { AR.error = e.message; }
+  AR.loading = false; AR.loaded = true;
+  arRenderAll();
+}
+async function arLoadItems(){
+  let data = await graphFetch('/sites/' + siteId + '/lists/' + AR.listId + '/items?expand=fields&$top=999', { headers: { 'Prefer': 'HonorNonIndexedQueriesWarningMayFailRandomly' } });
+  let items = data.value || [];
+  while (data['@odata.nextLink']) { data = await graphFetch(data['@odata.nextLink']); items = items.concat(data.value || []); }
+  AR.items = items.map(it => {
+    const rec = { id: it.id };
+    Object.keys(AR_FIELDS).forEach(d => { const n = AR.colMap[d]; rec[AR_FIELDS[d]] = n ? (it.fields[n] == null ? '' : String(it.fields[n])) : ''; });
+    return rec;
+  }).sort((a, b) => String(b.submittedDate).localeCompare(String(a.submittedDate)));
+}
+function arToFields(rec){
+  const f = {};
+  Object.keys(AR_FIELDS).forEach(d => {
+    const k = AR_FIELDS[d];
+    if (rec[k] === undefined || !AR.colMap[d]) return;
+    f[AR.colMap[d]] = String(rec[k] == null ? '' : rec[k]);
+  });
+  return f;
+}
+async function arCreate(rec){
+  const item = await graphFetch('/sites/' + siteId + '/lists/' + AR.listId + '/items', { method: 'POST', body: JSON.stringify({ fields: arToFields(rec) }) });
+  rec.id = item.id;
+  AR.items.unshift(rec);
+  return rec;
+}
+async function arUpdate(rec, patch){
+  await graphFetch('/sites/' + siteId + '/lists/' + AR.listId + '/items/' + rec.id + '/fields', { method: 'PATCH', body: JSON.stringify(arToFields(patch)) });
+  Object.assign(rec, patch);
+}
+const arLog = (rec, line) => appendHistory(rec.historyLog, line);
+
+/* ---------- Business Central reads ---------- */
+async function arFindSO(companyName, soNo){
+  const companies = await bcCompanies();
+  const c = companies.find(x => arNorm(x.name) === arNorm(companyName));
+  if (!c) throw new Error('BC company "' + companyName + '" was not found, or you have no access to it.');
+  const r = await bcStd(c.id, '/salesOrders?$filter=' + encodeURIComponent('number eq ' + odataStr(soNo)) + '&$expand=salesOrderLines');
+  return r.value.length ? { company: c, so: r.value[0] } : { company: c, so: null };
+}
+/* What is shipped but not yet invoiced on the SO: per line Qty = Shipped - Invoiced; amounts pro-rated from the line totals. */
+function arCalc(so){
+  const lines = []; let qty = 0, net = 0, gross = 0, unshipped = 0;
+  (so.salesOrderLines || []).forEach(l => {
+    if (l.lineType === 'Comment') return;
+    const q = arNum(l.quantity); if (q <= 0) return;
+    const sh = arNum(l.shippedQuantity), inv = arNum(l.invoicedQuantity);
+    if (q > sh) unshipped++;
+    const u = Math.max(0, sh - inv); if (u <= 0) return;
+    const ln = arNum(l.netAmount) / q * u, lg = arNum(l.netAmountIncludingTax) / q * u;
+    lines.push({ no: l.lineObjectNumber || '', desc: l.description || '', uom: l.unitOfMeasureCode || '', qty: u, unitPrice: arNum(l.unitPrice), taxCode: l.taxCode || '', taxPercent: arNum(l.taxPercent), net: arMoney(ln), gross: arMoney(lg) });
+    qty += u; net += ln; gross += lg;
+  });
+  return { lines, qty: Math.round(qty * 100000) / 100000, net: arMoney(net), gross: arMoney(gross), tax: arMoney(gross - net), unshipped };
+}
+function arCalcTableHtml(calc, cur){
+  if (!calc.lines.length) return '<div class="muted small">Nothing is shipped-but-not-invoiced on this order.</div>';
+  return '<div class="bc-confirm-table"><table><thead><tr><th>Item</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th>VAT</th><th class="num">Amount excl. VAT</th><th class="num">Amount incl. VAT</th></tr></thead><tbody>' +
+    calc.lines.map(l => '<tr><td>' + escapeHtml(l.no) + '</td><td>' + escapeHtml(l.desc) + '</td><td class="num">' + escapeHtml(dloFmt(l.qty)) + ' ' + escapeHtml(l.uom) + '</td><td class="num">' + escapeHtml(fmtAmount(l.unitPrice, cur)) +
+      '</td><td>' + escapeHtml(l.taxCode) + (l.taxPercent ? ' (' + escapeHtml(String(l.taxPercent)) + '%)' : '') + '</td><td class="num">' + escapeHtml(fmtAmount(l.net, cur)) + '</td><td class="num">' + escapeHtml(fmtAmount(l.gross, cur)) + '</td></tr>').join('') +
+    '</tbody><tfoot><tr><td colspan="5"><strong>Total</strong></td><td class="num"><strong>' + escapeHtml(fmtAmount(calc.net, cur)) + '</strong></td><td class="num"><strong>' + escapeHtml(fmtAmount(calc.gross, cur)) + '</strong></td></tr></tfoot></table></div>';
+}
+function arEntityOf(company, currency){ return (company && (company.entity || bcEntityOfCompany(company.name, company.name))) || entityForCurrency(currency); }
+
+/* ---------- Duplicate guard ---------- */
+const arIsOpen = r => r.status === AR_STATUS.PENDING || r.status === AR_STATUS.INFO;
+function arForSo(row){ return AR.items.filter(a => a.soNo === row.no && arNorm(a.bcCompany) === arNorm(row.company)); }
+function arOpenFor(row, exceptId){ return arForSo(row).find(a => arIsOpen(a) && a.id !== exceptId) || null; }
+
+/* ---------- Requester: SO picker + form ---------- */
+async function arShow(){
+  if (!AR.loaded && !AR.loading) arInit(); else arRenderAll();
+  if (!DLO.loaded && !DLO.loading) dloRefresh().then(arRenderPicker);
+  else if (DLO.loading) { for (let i = 0; i < 120 && DLO.loading; i++) await new Promise(r => setTimeout(r, 500)); arRenderPicker(); }
+}
+async function arRefresh(){
+  try { if (AR.ready) await arLoadItems(); } catch (e) { showToast('Could not load AR requests: ' + e.message, 'error'); }
+  DLO.loaded = false; await dloRefresh();
+  arRenderAll();
+}
+function arPickerRows(){
+  const q = ((document.getElementById('ar-so-search') || {}).value || '').trim().toLowerCase();
+  return DLO.rows.filter(r => {
+    if (r.type !== 'SO') return false;
+    const p = DLO.progress.get(dloKey(r)), s = p ? p.state : '';
+    if (s === 'draft' || s === 'invoiced') return false;          // not shipped yet / already fully invoiced
+    return !q || (r.no + ' ' + r.ref + ' ' + r.party + ' ' + r.company).toLowerCase().includes(q);
+  });
+}
+function arRenderPicker(){
+  const el = document.getElementById('ar-so-list'); if (!el) return;
+  const note = document.getElementById('ar-so-note');
+  if (!AR.ready) { el.innerHTML = ''; return; }
+  if (DLO.loading && !DLO.rows.length) { el.innerHTML = '<option disabled>Loading deal orders…</option>'; return; }
+  const rows = arPickerRows();
+  const cur = (AR.sel && AR.sel.row.id) || '';
+  el.innerHTML = rows.length ? rows.map(r => {
+    const p = DLO.progress.get(dloKey(r));
+    return '<option value="' + escapeHtml(r.id) + '"' + (r.id === cur ? ' selected' : '') + '>' + escapeHtml(r.no + ' · ' + r.party + ' · ' + r.company + (p ? ' · ' + p.text : '')) + '</option>';
+  }).join('') : '<option disabled>No shipped-but-not-invoiced sales orders found</option>';
+  if (note) note.textContent = DLO.notes.length ? DLO.notes.join(' ') : (DLO.progress.size ? '' : 'Shipping status could not be checked in BC – all sales orders are listed and Finance will verify the quantities.');
+}
+async function arPick(){
+  const id = document.getElementById('ar-so-list').value;
+  const row = DLO.rows.find(r => r.id === id);
+  if (!row) return;
+  AR.sel = { row, loading: true };
+  arRenderPreview();
+  try {
+    const hit = await arFindSO(row.company, row.no);
+    if (!hit.so) AR.sel = { row, error: 'Sales order ' + row.no + ' is no longer open in BC (fully invoiced, or the number is different).', blocking: true };
+    else {
+      const calc = arCalc(hit.so);
+      AR.sel = { row, company: hit.company, so: hit.so, calc, currency: hit.so.currencyCode || BC_CONFIG.lcy[arEntityOf(hit.company)] || '' };
+    }
+  } catch (e) { AR.sel = { row, bcError: e.message }; }
+  arRenderPreview();
+}
+function arRenderPreview(){
+  const el = document.getElementById('ar-preview'); if (!el) return;
+  const s = AR.sel;
+  if (!s) { el.innerHTML = ''; return; }
+  if (s.loading) { el.innerHTML = '<div class="muted small">Checking ' + escapeHtml(s.row.no) + ' in Business Central…</div>'; return; }
+  let html = '<div class="detail-grid"><div><div class="k">Sales order</div>' + escapeHtml(s.row.no) + ' <span class="muted small">' + escapeHtml(s.row.company) + '</span></div>' +
+    '<div><div class="k">Customer</div>' + escapeHtml((s.so && s.so.customerName) || s.row.party || '—') + '</div>' +
+    '<div><div class="k">Deal ID</div>' + escapeHtml(s.row.ref || '—') + '</div>' +
+    '<div><div class="k">Currency</div>' + escapeHtml(s.currency || '—') + '</div></div>';
+  if (s.error) html += '<div class="bc-note bad">' + escapeHtml(s.error) + '</div>';
+  else if (s.bcError) html += '<div class="bc-note warn">Could not read this order in Business Central (' + escapeHtml(s.bcError) + '). You can still submit – Finance will check the shipped quantities.</div>';
+  else {
+    if (s.calc.qty <= 0) { html += '<div class="bc-note bad">Nothing is shipped-but-not-invoiced on this order yet, so there is nothing to invoice.</div>'; s.blocking = true; }
+    else html += '<div class="muted small" style="margin-top:6px;">Shipped but not yet invoiced (this is what will be invoiced):</div>' + arCalcTableHtml(s.calc, s.currency);
+    if (s.calc.unshipped) html += '<div class="bc-note">' + s.calc.unshipped + ' line(s) are not fully shipped yet. They stay open and are not part of this request.</div>';
+  }
+  const dup = arOpenFor(s.row);
+  if (dup) { html += '<div class="bc-note bad">An open AR request already exists for this order (' + escapeHtml(dup.requestId) + ' – ' + escapeHtml(dup.status) + '). Wait until Finance has dealt with it.</div>'; s.blocking = true; }
+  el.innerHTML = html;
+}
+async function arAddFiles(input, target){
+  const list = AR[target];
+  for (const f of Array.from(input.files || [])) {
+    try { const buf = await f.arrayBuffer(); list.push(new File([buf], f.name, { type: f.type })); }   // snapshot the bytes now, in case the original moves
+    catch (e) { showToast('Could not read "' + f.name + '": ' + e.message, 'error'); }
+  }
+  input.value = '';
+  arRenderChips(target);
+}
+function arRemoveFile(target, i){ AR[target].splice(i, 1); arRenderChips(target); }
+function arRenderChips(target){
+  const el = document.getElementById(target === 'files' ? 'ar-chips' : 'ar-re-chips'); if (!el) return;
+  el.innerHTML = AR[target].map((f, i) => '<div class="file-chip"><span>' + escapeHtml(f.name) + '</span><span class="rm" onclick="arRemoveFile(\'' + target + '\',' + i + ')">Remove</span></div>').join('');
+}
+async function arUploadFiles(rec, files){
+  if (!docLibraryDriveId) throw new Error('Could not find the "' + SP_DOC_LIBRARY_NAME + '" document library on this site.');
+  const folder = [DOC_LIBRARY_ROOT, AR_CONFIG.folderRoot, rec.entity || 'SG', vendorFolderName(rec.customer) || 'Customer', rec.requestId].join('/');
+  await ensureFolderPath(docLibraryDriveId, folder);
+  const out = [];
+  for (const f of files) {
+    const safe = f.name.replace(/[#%*:<>?/\\{|}"]/g, '_');
+    const buf = await f.arrayBuffer();
+    const item = await graphFetch('/drives/' + docLibraryDriveId + '/root:/' + encodeURIComponent(folder + '/' + safe).replace(/%2F/g, '/') + ':/content?@microsoft.graph.conflictBehavior=rename',
+      { method: 'PUT', body: buf, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+    out.push({ name: item.name || safe, url: viewableUrl(item.webUrl, folder + '/' + (item.name || safe)) });
+  }
+  return out;
+}
+async function arSubmit(btn){
+  const s = AR.sel;
+  if (!s || !s.row) { showToast('Choose a sales order first.', 'error'); return; }
+  if (s.loading) { showToast('Still checking the order in BC – try again in a moment.', 'error'); return; }
+  if (s.blocking) { showToast('This order cannot be submitted \u2013 see the red note under the order.', 'error'); return; }
+  setBusy(btn, true, 'Submitting…');
+  try {
+    await arLoadItems();                                           // fresh copy, so a request raised a moment ago by someone else is seen
+    const dup = arOpenFor(s.row);
+    if (dup) throw new Error('An open AR request already exists for ' + s.row.no + ' (' + dup.requestId + ', ' + dup.status + ').');
+    let calc = null, so = null, company = s.company || null;
+    if (!s.bcError) {                                              // re-read BC right now: the quantities may have changed since the order was picked
+      const hit = await arFindSO(s.row.company, s.row.no);
+      if (!hit.so) throw new Error('Sales order ' + s.row.no + ' is no longer open in BC.');
+      so = hit.so; company = hit.company; calc = arCalc(so);
+      if (calc.qty <= 0) throw new Error('Nothing is shipped-but-not-invoiced on ' + s.row.no + ', so there is nothing to invoice.');
+    }
+    const currency = so ? (so.currencyCode || BC_CONFIG.lcy[arEntityOf(company)] || '') : '';
+    const id = arGenId();
+    const note = (document.getElementById('ar-note').value || '').trim();
+    const rec = {
+      title: id, requestId: id, status: AR_STATUS.PENDING, soNo: s.row.no, bcCompany: s.row.company, entity: arEntityOf(company, currency),
+      customer: (so && so.customerName) || s.row.party || '', dealRef: s.row.ref || '', currency, amount: calc ? calc.gross.toFixed(2) : '', shipQty: calc ? String(calc.qty) : '',
+      requestorName: currentAccount.name || currentAccount.username, requestorEmail: currentAccount.username, submittedDate: nowIso(), note, documentLinks: '[]',
+      historyLog: appendHistory('', currentAccount.username + ' submitted the AR request for ' + s.row.no + (calc ? ' (' + fmtAmount(calc.gross, currency) + ').' : ' (BC not checked by the requester).'))
+    };
+    await arCreate(rec);
+    let fileMsg = '';
+    if (AR.files.length) {
+      try { const links = await arUploadFiles(rec, AR.files); await arUpdate(rec, { documentLinks: JSON.stringify(links) }); }
+      catch (e) { fileMsg = ' The request was created, but the attachments could not be uploaded (' + e.message + ').'; }
+    }
+    await arNotifyFinance(rec);
+    AR.sel = null; AR.files = [];
+    document.getElementById('ar-note').value = ''; arRenderChips('files'); arRenderPreview();
+    showToast('AR request ' + id + ' submitted to Finance.' + fileMsg, fileMsg ? 'error' : 'success');
+    arRenderAll();
+  } catch (e) { showToast('Could not submit: ' + e.message, 'error'); }
+  setBusy(btn, false);
+}
+
+/* ---------- Tables ---------- */
+function arRenderAll(){
+  const err = document.getElementById('ar-error');
+  if (err) err.innerHTML = AR.error ? '<div class="bc-note bad">' + escapeHtml(AR.error) + '</div>' : (AR.loading ? '<div class="muted small">Loading AR requests…</div>' : '');
+  document.querySelectorAll('.ar-needs-list').forEach(el => { el.style.display = AR.ready ? '' : 'none'; });
+  const fin = isFinanceUser();
+  document.querySelectorAll('.ar-finance-only').forEach(el => { el.style.display = (fin && AR.ready) ? '' : 'none'; });
+  arRenderPicker(); arRenderPreview(); arRenderMine(); arRenderFinance();
+  const mineAttention = AR.items.filter(r => (r.requestorEmail || '').toLowerCase() === myEmail() && (r.status === AR_STATUS.INFO || r.status === AR_STATUS.REJECTED)).length;
+  const n = fin ? AR.items.filter(r => r.status === AR_STATUS.PENDING).length : mineAttention;
+  const cnt = document.getElementById('count-ar');
+  if (cnt) { cnt.textContent = n; cnt.classList.toggle('zero', !n); }
+  if (typeof dloRender === 'function' && DLO.loaded) dloRender();
+}
+function arRowHtml(r, showReq){
+  return '<tr style="cursor:pointer;" onclick="arOpen(\'' + r.id + '\')"><td><strong>' + escapeHtml(r.requestId) + '</strong></td><td>' + escapeHtml(r.soNo) + '<div class="muted small">' + escapeHtml(r.bcCompany) + '</div></td><td>' +
+    escapeHtml(r.customer) + (showReq ? '<div class="muted small">' + escapeHtml(r.requestorName) + '</div>' : '') + '</td><td>' + (r.amount ? escapeHtml(fmtAmount(r.amount, r.currency)) : '—') + '</td><td>' + arStatusPill(r.status) +
+    '</td><td>' + escapeHtml(fmtDate(r.submittedDate)) + '</td><td>' + escapeHtml(r.invoiceNo || '—') + '</td></tr>';
+}
+function arRenderMine(){
+  const body = document.getElementById('ar-mine-body'); if (!body) return;
+  const mine = AR.items.filter(r => (r.requestorEmail || '').toLowerCase() === myEmail());
+  body.innerHTML = mine.length ? mine.map(r => arRowHtml(r, false)).join('') : '<tr class="empty-row"><td colspan="7">You have not raised any AR requests yet.</td></tr>';
+}
+function arRenderFinance(){
+  const body = document.getElementById('ar-fin-body'); if (!body) return;
+  const view = (document.getElementById('ar-fin-filter') || {}).value || 'open';
+  const q = ((document.getElementById('ar-fin-search') || {}).value || '').trim().toLowerCase();
+  const rows = AR.items.filter(r => (view === '' ? true : view === 'open' ? arIsOpen(r) : r.status === view) && (!q || (r.requestId + ' ' + r.soNo + ' ' + r.customer + ' ' + r.invoiceNo).toLowerCase().includes(q)));
+  body.innerHTML = rows.length ? rows.map(r => arRowHtml(r, true)).join('') : '<tr class="empty-row"><td colspan="7">Nothing to show.</td></tr>';
+}
+
+/* ---------- Deal Orders tab hooks ---------- */
+function arSoCellHtml(r){
+  const l = arForSo(r);
+  return l.length ? l.map(a => '<a href="#" onclick="arOpen(\'' + a.id + '\'); return false;">' + escapeHtml(a.requestId) + '</a> ' + arStatusPill(a.status)).join('<br>') : '<span class="muted small">No AR request yet</span>';
+}
+function arSoActionHtml(r){
+  const p = DLO.progress.get(dloKey(r));
+  if (!AR.ready || !p || p.state !== 'ready' || arOpenFor(r)) return '';
+  return '<button type="button" class="btn btn-ghost" onclick="arRaiseFrom(\'' + r.id + '\')">Raise AR request</button>';
+}
+async function arRaiseFrom(rowId){
+  switchTab('ar');
+  document.getElementById('ar-so-search').value = '';
+  arRenderPicker();
+  const el = document.getElementById('ar-so-list');
+  if (el) { el.value = rowId; await arPick(); }
+  const card = document.getElementById('ar-new-card'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------- Due date (AR) ----------
+   Same rules and holiday calendar as AP. Extra for stock out: the "business days after delivery" terms
+   (BINV1, DEL10BD, DEL15BD) count from the latest shipment date of the order. Advance / down-payment terms
+   are entered by hand (BC may split their due dates, which cannot be previewed here). */
+function arTermGroup(label){
+  for (const g of PAYMENT_TERM_GROUPS) if (g.terms.some(t => paymentTermLabel(t) === label)) return g.group;
+  return '';
+}
+function arAddBusinessDays(dateStr, n, currency){
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) return '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const hol = holidayCalendarFor(currency).set;
+  let added = 0;
+  while (added < n) { dt.setUTCDate(dt.getUTCDate() + 1); const wd = dt.getUTCDay(); if (wd !== 0 && wd !== 6 && !hol.has(dt.toISOString().slice(0, 10))) added++; }
+  return dt.toISOString().slice(0, 10);
+}
+/* -> { due, manual, hint } */
+function arDueFor(termLabel, docDate, deliveryDate, currency){
+  if (!termLabel) return { due: '', manual: false, hint: 'Select the payment terms first.' };
+  const grp = arTermGroup(termLabel);
+  if (grp === 'Business days after delivery') {
+    const t = PAYMENT_TERM_GROUPS.flatMap(g => g.terms).find(x => paymentTermLabel(x) === termLabel);
+    const days = parseInt(t.desc, 10) || 0;
+    if (!deliveryDate) return { due: '', manual: true, hint: 'This term counts from the delivery date, but no shipment date was found in BC – please enter the due date.' };
+    return { due: arAddBusinessDays(deliveryDate, days, currency), manual: false, hint: 'Calculated automatically: ' + days + ' business day(s) after the delivery date ' + deliveryDate + ' (Mon–Fri, excluding public holidays).' };
+  }
+  const rule = dueDateRule(termLabel);
+  if (rule) return { due: calcDueDate(termLabel, docDate, currency), manual: false, hint: dueDateHintText(rule, docDate, currency, calcDueDate(termLabel, docDate, currency)) };
+  return { due: '', manual: true, hint: 'This is an advance / down-payment term: BC may split the due dates, which cannot be previewed here. Enter the due date for the first payment.' };
+}
+function arRecalcDue(){
+  const g = id => (document.getElementById(id) || {}).value || '';
+  const m = AR.ctx && AR.ctx.model; if (!m) return;
+  const r = arDueFor(g('arf-terms'), g('arf-doc'), m.delivery, m.currency);
+  const dueEl = document.getElementById('arf-due'); if (!dueEl) return;
+  if (r.manual) { dueEl.readOnly = false; if (dueEl.dataset.auto === '1') dueEl.value = ''; dueEl.dataset.auto = '0'; }
+  else { dueEl.value = r.due; dueEl.readOnly = true; dueEl.dataset.auto = '1'; }
+  const h = document.getElementById('arf-due-hint'); if (h) h.textContent = r.hint;
+}
+
+/* ---------- Finance review modal ---------- */
+function arOpen(id){
+  const rec = AR.items.find(r => r.id === id); if (!rec) return;
+  AR.ctx = { rec, model: null };
+  document.getElementById('ar-title').textContent = rec.requestId + ' — ' + rec.soNo + ' · ' + rec.customer;
+  document.getElementById('ar-body').innerHTML = arModalHtml(rec);
+  document.getElementById('ar-overlay').style.display = 'flex';
+  arRenderChips('reFiles');
+  if (isFinanceUser() && arIsOpen(rec)) arLoadModel();
+}
+function arCloseModal(){ document.getElementById('ar-overlay').style.display = 'none'; AR.ctx = null; AR.reFiles = []; }
+function arDocLinksHtml(rec){
+  let docs = []; try { docs = JSON.parse(rec.documentLinks || '[]'); } catch (e) {}
+  return docs.length ? '<div class="doc-link-list">' + docs.map(d => '<a href="' + escapeHtml(d.url) + '" target="_blank" rel="noopener">' + escapeHtml(d.name) + '</a>').join('') + '</div>' : '<span class="muted">No documents attached.</span>';
+}
+function arModalHtml(rec){
+  const fin = isFinanceUser(), mine = (rec.requestorEmail || '').toLowerCase() === myEmail();
+  let h = '<div class="detail-grid">' +
+    '<div><div class="k">Status</div>' + arStatusPill(rec.status) + '</div>' +
+    '<div><div class="k">Sales order</div>' + escapeHtml(rec.soNo) + ' <span class="muted small">' + escapeHtml(rec.bcCompany) + '</span></div>' +
+    '<div><div class="k">Customer</div>' + escapeHtml(rec.customer) + '</div>' +
+    '<div><div class="k">Requested by</div>' + escapeHtml(rec.requestorName) + ' <span class="muted small">' + escapeHtml(rec.requestorEmail) + '</span></div>' +
+    '<div><div class="k">Amount when submitted</div>' + (rec.amount ? escapeHtml(fmtAmount(rec.amount, rec.currency)) : '—') + '</div>' +
+    '<div><div class="k">Submitted</div>' + escapeHtml(fmtDateTime(rec.submittedDate)) + '</div>' +
+    '<div><div class="k">Deal ID</div>' + escapeHtml(rec.dealRef || '—') + '</div>' +
+    (rec.invoiceNo ? '<div><div class="k">Posted sales invoice</div><strong>' + escapeHtml(rec.invoiceNo) + '</strong>' + (rec.postedDate ? ' <span class="muted small">' + escapeHtml(fmtDateTime(rec.postedDate)) + ' by ' + escapeHtml(rec.postedBy) + '</span>' : '') + '</div>' : '') +
+    '<div class="full"><div class="k">Note</div>' + (rec.note ? escapeHtml(rec.note).replace(/\n/g, '<br>') : '<span class="muted">—</span>') + '</div>' +
+    (rec.financeComments ? '<div class="full"><div class="k">Finance comment</div>' + escapeHtml(rec.financeComments).replace(/\n/g, '<br>') + '</div>' : '') +
+    '<div class="full"><div class="k">Attachments</div>' + arDocLinksHtml(rec) + '</div></div>';
+  if (fin && rec.status === AR_STATUS.PROCESSED) {
+    h += '<hr class="section-divider"><div class="bc-panel"><div class="bc-head"><strong>Posted sales invoice</strong></div>' +
+      (rec.invoiceNo ? '<div class="btn-row" style="justify-content:flex-start;"><button type="button" class="btn btn-primary" id="ar-btn-pdf" onclick="arDownloadPdf()">Download invoice PDF</button></div><div class="field-hint">The PDF is generated by Business Central each time you download it.</div>'
+        : '<div class="bc-note warn">The invoice number was not captured when this was posted. <button type="button" class="btn btn-ghost" id="ar-btn-find" onclick="arFindInvoiceFor()">Find the posted invoice in BC</button></div>') + '</div>';
+  }
+  if (fin && arIsOpen(rec)) {
+    h += '<hr class="section-divider"><div class="bc-panel"><div class="bc-head"><strong>Business Central</strong>' + (rec.bcStatus ? ' ' + bcStatusPill(rec.bcStatus) : '') + '</div><div id="ar-bc"><div class="muted small">Loading the sales order from Business Central…</div></div></div>' +
+      '<hr class="section-divider"><div class="field-row"><label class="field-label">Comment to the requester (required to reject or ask for more information)</label><textarea class="text-field" id="ar-comment" placeholder="e.g. Please attach the signed delivery order."></textarea></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn-ghost" onclick="arDecision(\'info\', this)">Request more info</button><button type="button" class="btn btn-danger" onclick="arDecision(\'reject\', this)">Reject</button></div>';
+  }
+  if (mine && (rec.status === AR_STATUS.INFO || rec.status === AR_STATUS.REJECTED)) {
+    h += '<hr class="section-divider"><div class="field-row"><label class="field-label">Reply / updated note</label><textarea class="text-field" id="ar-re-note" placeholder="Answer Finance, then resubmit."></textarea></div>' +
+      '<div class="field-row"><label class="field-label">Add attachments</label><input type="file" multiple onchange="arAddFiles(this, \'reFiles\')"><div class="file-chip-list" id="ar-re-chips"></div></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" onclick="arResubmit(this)">Resubmit to Finance</button></div>';
+  }
+  h += '<hr class="section-divider"><div class="k" style="font-size:11.5px; text-transform:uppercase; color:var(--sub);">History</div><div class="history-log">' + escapeHtml(rec.historyLog || '').replace(/\n/g, '<br>') + '</div>';
+  return h;
+}
+
+/* Load the SO + extension data + terms for the Finance panel. */
+async function arLoadModel(){
+  const rec = AR.ctx.rec;
+  const box = document.getElementById('ar-bc');
+  const m = { checks: [], blocking: false };
+  const add = (level, text) => { m.checks.push({ level, text }); if (level === 'bad') m.blocking = true; };
+  AR.ctx.model = m;
+  try {
+    if (!arExtOn()) add('bad', 'The AR extension is not set up (AR_CONFIG.api.publisher is blank). Install Saxon Portal API v1.9 first.');
+    let hit;
+    try { hit = await arFindSO(rec.bcCompany, rec.soNo); }
+    catch (e) { add('bad', 'Could not search Business Central: ' + e.message); m.fatal = true; }
+    if (hit) {
+      if (!hit.so) { add('bad', 'No open sales order ' + rec.soNo + ' in ' + rec.bcCompany + '. It may already be fully invoiced – check the posted invoices in BC.'); m.fatal = true; }
+      else {
+        m.company = hit.company; m.so = hit.so; m.calc = arCalc(hit.so);
+        m.currency = hit.so.currencyCode || BC_CONFIG.lcy[arEntityOf(hit.company)] || '';
+        if (arExtOn()) {
+          try { m.ext = await bcFetch(arExtUrl(hit.company.id, hit.so.id)); } catch (e) { add('bad', 'Could not read the sales order through the AR extension (' + e.message + '). Is Saxon Portal API v1.9 installed for this company?'); }
+          try {
+            const sh = await bcFetch(arExtBase(hit.company.id, AR_CONFIG.api.shipments) + '?$filter=' + encodeURIComponent('orderNo eq ' + odataStr(rec.soNo)));
+            m.delivery = (sh.value || []).map(x => arValidDate(x.shipmentDate) || arValidDate(x.postingDate)).filter(Boolean).sort().pop() || '';
+          } catch (e) { m.delivery = ''; }
+        }
+        try { m.terms = await bcTerms(hit.company.id); } catch (e) { m.terms = []; }
+        const idCode = (m.terms.find(t => t.id === hit.so.paymentTermsId) || {}).code || '';
+        const bcCode = (m.ext && m.ext.paymentTermsCode) || idCode;
+        m.draft = {
+          terms: rec.paymentTerms || arLabelForCode(bcCode),
+          doc: rec.documentDate || arToday(), post: rec.postingDate || arToday(), vat: rec.vatDate || arToday()
+        };
+        m.bcTermsCode = bcCode;
+      }
+    }
+  } catch (e) { add('bad', 'Unexpected problem: ' + e.message); m.fatal = true; }
+  arRenderModel();
+}
+function arLabelForCode(code){
+  if (!code) return '';
+  for (const g of PAYMENT_TERM_GROUPS) { const t = g.terms.find(x => x.code.toUpperCase() === String(code).toUpperCase()); if (t) return paymentTermLabel(t); }
+  return code;
+}
+const arExtBase = (cid, entity) => BC_ROOT + '/' + AR_CONFIG.api.publisher + '/' + AR_CONFIG.api.group + '/' + AR_CONFIG.api.version + '/companies(' + cid + ')/' + entity;
+const arExtUrl = (cid, soId) => arExtBase(cid, AR_CONFIG.api.header) + '(' + soId + ')';
+function arBillTo(m){
+  const e = m.ext || {}, a = m.so.billingPostalAddress || {};
+  const parts = [e.billToName || m.so.billToName, e.billToAddress || a.street, e.billToAddress2, [e.billToPostCode || a.postalCode, e.billToCity || a.city].filter(Boolean).join(' '), e.billToCountryCode || a.countryLetterCode].filter(Boolean);
+  return parts;
+}
+function arReadInputs(){
+  const g = id => (document.getElementById(id) || {}).value || '';
+  return { terms: g('arf-terms'), doc: g('arf-doc'), post: g('arf-post'), vat: g('arf-vat'), due: g('arf-due') };
+}
+/* The checks Finance sees; anything 'bad' blocks Save / Post. */
+function arChecks(rec, m, inp){
+  const out = m.checks.filter(c => c.level === 'bad' && /extension|Could not|No open sales order|Unexpected/.test(c.text));
+  const add = (level, text) => out.push({ level, text });
+  if (!m.so) return out;
+  add('ok', 'Found in ' + m.company.name + ' · customer ' + m.so.customerName + ' (' + m.so.customerNumber + ')');
+  if (m.so.status === 'In Review') add('bad', 'The sales order is "In Review" (pending a BC approval) — it can\'t be posted until that is approved or cancelled in BC.');
+  else add('ok', 'BC status: ' + (m.so.status === 'Draft' ? 'Open' : m.so.status === 'Open' ? 'Released' : m.so.status));
+  if (rec.currency && m.currency && rec.currency !== m.currency) add('bad', 'Currency: the order is in ' + m.currency + ', the request says ' + rec.currency + '.');
+  else add('ok', 'Currency: ' + (m.currency || '—'));
+  if (m.calc.qty <= 0) add('bad', 'Nothing is shipped-but-not-invoiced on this order any more.');
+  else add('ok', 'Shipped, not yet invoiced: ' + dloFmt(m.calc.qty) + ' unit(s) · ' + fmtAmount(m.calc.gross, m.currency) + ' incl. VAT');
+  if (rec.amount && Math.abs(arNum(rec.amount) - m.calc.gross) > AR_CONFIG.amountTolerance) add('warn', 'The amount changed since the request was submitted (' + fmtAmount(rec.amount, rec.currency) + ' then, ' + fmtAmount(m.calc.gross, m.currency) + ' now). Another shipment may have been posted — check the lines.');
+  if (m.calc.unshipped) add('ok', m.calc.unshipped + ' line(s) are not fully shipped; they are not touched by this invoice.');
+  const dup = AR.items.find(a => a.id !== rec.id && arIsOpen(a) && a.soNo === rec.soNo && arNorm(a.bcCompany) === arNorm(rec.bcCompany));
+  if (dup) add('warn', 'Another open AR request exists for this order: ' + dup.requestId + ' (' + dup.status + ').');
+  if (!inp.terms) add('bad', 'Select the payment terms.');
+  if (!inp.doc) add('bad', 'Document Date is empty.');
+  if (!inp.post) add('bad', 'Posting Date is empty.');
+  if (!inp.vat) add('bad', 'VAT Date is empty.');
+  if (inp.terms && !inp.due) add('bad', 'Due Date is empty — enter it (BC needs it to post).');
+  const g = arTermGroup(inp.terms);
+  if (/Advance/.test(g)) add('warn', 'Advance / down-payment term: check how BC splits the payments before posting.');
+  if (m.so.paymentTermsId && m.bcTermsCode && inp.terms && termCodeOf(inp.terms) !== m.bcTermsCode) add('warn', 'The payment terms differ from the order in BC (' + m.bcTermsCode + '); your choice will be written to the order.');
+  return out;
+}
+function arRenderModel(keepInputs){
+  const box = document.getElementById('ar-bc'); if (!box || !AR.ctx) return;
+  const rec = AR.ctx.rec, m = AR.ctx.model;
+  const inp = keepInputs && document.getElementById('arf-terms') ? arReadInputs() : (m.draft || { terms: '', doc: '', post: '', vat: '' });
+  if (m.fatal || !m.so) {
+    box.innerHTML = '<ul class="bc-checks">' + m.checks.map(c => '<li class="' + c.level + '"><span class="bc-ic">' + ({ ok: '✓', warn: '!', bad: '✕' }[c.level]) + '</span><span>' + escapeHtml(c.text) + '</span></li>').join('') + '</ul>' +
+      '<div class="btn-row" style="justify-content:flex-start;"><button type="button" class="btn btn-ghost" onclick="arLoadModel()">Check again</button></div>';
+    return;
+  }
+  const dueInfo = arDueFor(inp.terms, inp.doc, m.delivery, m.currency);
+  const due = dueInfo.manual ? (inp.due || rec.dueDate || '') : dueInfo.due;
+  const cur = Object.assign({}, inp, { due });
+  const checks = arChecks(rec, m, cur);
+  m.liveChecks = checks;
+  const ext = m.ext || {};
+  const vatGroups = Array.from(new Set(m.calc.lines.map(l => l.taxCode).filter(Boolean))).join(', ');
+  box.innerHTML = '<ul class="bc-checks">' + checks.map(c => '<li class="' + c.level + '"><span class="bc-ic">' + ({ ok: '✓', warn: '!', bad: '✕' }[c.level]) + '</span><span>' + escapeHtml(c.text) + '</span></li>').join('') + '</ul>' +
+    '<div class="detail-grid">' +
+      '<div><div class="k">Customer</div>' + escapeHtml(m.so.customerName) + ' <span class="muted small">' + escapeHtml(m.so.customerNumber) + '</span></div>' +
+      '<div><div class="k">Currency</div>' + escapeHtml(m.currency || '—') + '</div>' +
+      '<div><div class="k">VAT Bus. Posting Group</div>' + escapeHtml(ext.vatBusPostingGroup || '—') + (vatGroups ? ' <span class="muted small">lines: ' + escapeHtml(vatGroups) + '</span>' : '') + '</div>' +
+      '<div><div class="k">Latest shipment date</div>' + escapeHtml(m.delivery || '—') + '</div>' +
+      '<div class="full"><div class="k">Bill-to address</div>' + (arBillTo(m).length ? arBillTo(m).map(escapeHtml).join('<br>') : '—') + '</div></div>' +
+    '<div class="muted small" style="margin-top:6px;">Shipped but not yet invoiced (this is what will be invoiced):</div>' + arCalcTableHtml(m.calc, m.currency) +
+    '<div class="bc-draft" style="margin-top:12px;">' +
+      '<label class="bc-field">Payment Terms<select class="text-field" id="arf-terms" onchange="arTermsChanged()">' + paymentTermOptionsHtml(inp.terms) + '</select></label>' +
+      '<label class="bc-field">Document Date<input class="text-field" type="date" id="arf-doc" value="' + escapeHtml(inp.doc) + '" oninput="arRecalcDue(); arRefreshChecks()" onchange="arRecalcDue(); arRefreshChecks()"></label>' +
+      '<label class="bc-field">Posting Date<input class="text-field" type="date" id="arf-post" value="' + escapeHtml(inp.post) + '" oninput="arRefreshChecks()"></label>' +
+      '<label class="bc-field">VAT Date<input class="text-field" type="date" id="arf-vat" value="' + escapeHtml(inp.vat) + '" oninput="arRefreshChecks()"></label>' +
+      '<label class="bc-field">Due Date (automatic)<input class="text-field" type="date" id="arf-due" value="' + escapeHtml(cur.due) + '" data-auto="' + (dueInfo.manual ? '0' : '1') + '"' + (dueInfo.manual ? '' : ' readonly') + ' oninput="arRefreshChecks()"></label></div>' +
+    '<div class="field-hint" id="arf-due-hint">' + escapeHtml(dueInfo.hint) + '</div>' +
+    '<div class="btn-row" style="justify-content:flex-start;"><button type="button" class="btn btn-ghost" onclick="arLoadModel()">Re-check in BC</button>' +
+      '<button type="button" class="btn btn-primary" id="ar-btn-save" onclick="arSave(this)">Save to BC</button>' +
+      '<button type="button" class="btn btn-gold" id="ar-btn-post" onclick="arStartPost(this)">Post in BC</button></div>' +
+    (rec.bcNotes ? '<div class="field-hint" style="white-space:pre-wrap; margin-top:8px;"><strong>Last BC note:</strong> ' + escapeHtml(rec.bcNotes) + '</div>' : '');
+}
+function arTermsChanged(){ arRecalcDue(); arRefreshChecks(); }
+/* Re-draw only the checks list (inputs keep focus). */
+function arRefreshChecks(){
+  if (!AR.ctx || !AR.ctx.model || !AR.ctx.model.so) return;
+  const ul = document.querySelector('#ar-bc .bc-checks'); if (!ul) return;
+  const checks = arChecks(AR.ctx.rec, AR.ctx.model, arReadInputs());
+  AR.ctx.model.liveChecks = checks;
+  ul.innerHTML = checks.map(c => '<li class="' + c.level + '"><span class="bc-ic">' + ({ ok: '✓', warn: '!', bad: '✕' }[c.level]) + '</span><span>' + escapeHtml(c.text) + '</span></li>').join('');
+}
+
+/* Write Payment Terms, Posting / Document / VAT date and Due Date onto the SO header. Only changed values are sent. */
+async function arWriteValues(m, inp){
+  const url = arExtUrl(m.company.id, m.so.id);
+  // Terms first (BC recalculates the Due Date when they change), Document Date before the Due Date, Due Date last.
+  const order = [['paymentTermsCode', termCodeOf(inp.terms)], ['postingDate', inp.post], ['documentDate', inp.doc], ['vatReportingDate', inp.vat], ['dueDate', inp.due]];
+  for (const [k, v] of order) {
+    if (!v) continue;
+    const now = await bcFetch(url);
+    if (String(k.endsWith('Date') ? arValidDate(now[k]) : (now[k] || '')) === String(v)) continue;
+    await bcFetch(url, { method: 'PATCH', headers: { 'If-Match': '*' }, body: JSON.stringify({ [k]: v }) });
+  }
+}
+function arValuesPatch(inp){ return { paymentTerms: inp.terms, documentDate: inp.doc, postingDate: inp.post, vatDate: inp.vat, dueDate: inp.due }; }
+async function arSave(btn){
+  const rec = AR.ctx.rec, m = AR.ctx.model, inp = arReadInputs();
+  const bad = arChecks(rec, m, inp).filter(c => c.level === 'bad');
+  if (bad.length) { showToast('Fix the red items first: ' + bad[0].text, 'error'); return; }
+  setBusy(btn, true, 'Saving…');
+  try {
+    await arWriteValues(m, inp);
+    const note = 'Saved on ' + rec.soNo + ' (' + m.company.name + '): ' + inp.terms + ', Document Date ' + inp.doc + ', Posting Date ' + inp.post + ', VAT Date ' + inp.vat + ', Due Date ' + inp.due;
+    await arUpdate(rec, Object.assign(arValuesPatch(inp), { bcStatus: BC_STATUS.DRAFT, bcNotes: note, historyLog: arLog(rec, currentAccount.username + ' saved the posting details on the sales order in BC (not posted).') }));
+    showToast('Saved on the sales order in BC (not posted).', 'success');
+    arRenderAll(); arRenderModel(true);
+  } catch (e) { showToast('Could not save to BC: ' + e.message, 'error'); }
+  setBusy(btn, false);
+}
+
+/* ---- Post in BC: confirmation box, then invoice-only posting ---- */
+async function arStartPost(btn){
+  const rec = AR.ctx.rec, inp = arReadInputs();
+  setBusy(btn, true, 'Checking…');
+  let fresh;
+  try { fresh = await arReloadForPost(rec); }
+  catch (e) { showToast('Could not check BC: ' + e.message, 'error'); setBusy(btn, false); return; }
+  setBusy(btn, false);
+  const problems = arChecks(rec, fresh, inp).filter(c => c.level === 'bad').map(c => c.text);
+  const old = AR.ctx.model;
+  if (old && old.calc && fresh.calc && (Math.abs(old.calc.qty - fresh.calc.qty) > 0.000005 || Math.abs(old.calc.gross - fresh.calc.gross) > AR_CONFIG.amountTolerance))
+    problems.push('The shipped-not-invoiced quantity in BC changed since you opened this request (' + dloFmt(old.calc.qty) + ' → ' + dloFmt(fresh.calc.qty) + '). Review the lines and try again.');
+  fresh.draft = old.draft; AR.ctx.model = fresh;
+  AR.pending = { rec, m: fresh, inp };
+  if (problems.length || !fresh.so) { arRenderModel(true); }
+  arShowPostConfirm(rec, fresh, inp, problems);
+}
+async function arReloadForPost(rec){
+  const m = { checks: [], blocking: false };
+  const hit = await arFindSO(rec.bcCompany, rec.soNo);
+  if (!hit.so) throw new Error('Sales order ' + rec.soNo + ' is no longer open in BC.');
+  m.company = hit.company; m.so = hit.so; m.calc = arCalc(hit.so);
+  m.currency = hit.so.currencyCode || BC_CONFIG.lcy[arEntityOf(hit.company)] || '';
+  if (arExtOn()) { m.ext = await bcFetch(arExtUrl(hit.company.id, hit.so.id)); }
+  else m.checks.push({ level: 'bad', text: 'The AR extension is not set up.' });
+  try { m.terms = await bcTerms(hit.company.id); } catch (e) { m.terms = []; }
+  m.bcTermsCode = (m.ext && m.ext.paymentTermsCode) || (m.terms.find(t => t.id === hit.so.paymentTermsId) || {}).code || '';
+  m.delivery = (AR.ctx.model && AR.ctx.model.delivery) || '';
+  return m;
+}
+function arShowPostConfirm(rec, m, inp, problems){
+  let ov = document.getElementById('ar-confirm-overlay');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'ar-confirm-overlay'; ov.addEventListener('click', e => { if (e.target === ov) arClosePostConfirm(); }); document.body.appendChild(ov); }
+  const ext = m.ext || {};
+  const addr = m.so ? arBillTo(m) : [];
+  const cur = m.currency;
+  const row = (k, v) => '<tr><td class="muted" style="width:210px;">' + k + '</td><td>' + v + '</td></tr>';
+  ov.innerHTML = '<div class="bc-confirm-card" role="dialog" aria-modal="true">' +
+    '<h3>Post the sales invoice in Business Central?</h3>' +
+    (problems.length
+      ? '<div class="bc-note bad" style="margin-top:8px;"><strong>This can\'t be posted from here yet:</strong><ul>' + problems.map(p => '<li>' + escapeHtml(p) + '</li>').join('') + '</ul>Fix these (or post it in BC directly), then try again.</div>'
+      : '<div class="bc-note warn" style="margin-top:8px;"><strong>Please make sure every detail below is correct.</strong> Only the shipped-but-not-invoiced quantity is invoiced — nothing is shipped. <strong>Once posted it cannot be reverted from this app</strong>; a mistake needs a credit memo in BC.</div>') +
+    '<div class="bc-confirm-table"><table><tbody>' +
+      row('Request', escapeHtml(rec.requestId) + ' · sales order ' + escapeHtml(rec.soNo) + ' · ' + escapeHtml(m.company.name)) +
+      row('Customer', escapeHtml(m.so.customerName) + ' (' + escapeHtml(m.so.customerNumber) + ')') +
+      row('Bill-to address', addr.length ? addr.map(escapeHtml).join('<br>') : '—') +
+      row('Currency', escapeHtml(cur || '—')) +
+      row('VAT Bus. Posting Group', escapeHtml(ext.vatBusPostingGroup || '—')) +
+      row('Payment terms', escapeHtml(inp.terms || '—')) +
+      row('Document Date', escapeHtml(inp.doc || '—')) + row('Posting Date', escapeHtml(inp.post || '—')) +
+      row('VAT Date', escapeHtml(inp.vat || '—')) + row('Due Date', escapeHtml(inp.due || '—')) +
+      row('Amount excl. VAT', escapeHtml(fmtAmount(m.calc.net, cur))) + row('VAT', escapeHtml(fmtAmount(m.calc.tax, cur))) + row('<strong>Amount incl. VAT</strong>', '<strong>' + escapeHtml(fmtAmount(m.calc.gross, cur)) + '</strong>') +
+    '</tbody></table></div>' + arCalcTableHtml(m.calc, cur) +
+    (problems.length ? '' : '<label class="bc-confirm-tick"><input type="checkbox" id="ar-confirm-check" onchange="document.getElementById(\'ar-confirm-go\').disabled = !this.checked"> I have checked the details above and understand the posting cannot be reverted.</label>') +
+    '<div class="btn-row"><button type="button" class="btn btn-ghost" onclick="arClosePostConfirm()">Cancel</button>' +
+      (problems.length ? '' : '<button type="button" class="btn btn-danger" id="ar-confirm-go" disabled onclick="arConfirmPost()">Post to BC</button>') + '</div></div>';
+  ov.style.display = 'flex';
+}
+function arClosePostConfirm(){ const ov = document.getElementById('ar-confirm-overlay'); if (ov) ov.style.display = 'none'; AR.pending = null; }
+async function arListInvoices(cid, soNo){
+  const d = await bcStd(cid, '/salesInvoices?$filter=' + encodeURIComponent('orderNumber eq ' + odataStr(soNo)) + '&$select=id,number,status,invoiceDate');
+  return (d.value || []).filter(x => x.status !== 'Draft');
+}
+async function arConfirmPost(){
+  if (!AR.pending) return;
+  const { rec, m, inp } = AR.pending;
+  const go = document.getElementById('ar-confirm-go');
+  setBusy(go, true, 'Posting…');
+  document.querySelectorAll('#ar-confirm-overlay .btn-ghost').forEach(b => b.disabled = true);
+  let invoiceNo = '', failMsg = '', posted = false;
+  try {
+    await arWriteValues(m, inp);
+    const before = new Set((await arListInvoices(m.company.id, rec.soNo)).map(x => x.number));
+    await bcFetch(arExtUrl(m.company.id, m.so.id) + '/Microsoft.NAV.postInvoiceOnly', { method: 'POST', headers: { 'If-Match': '*' }, body: '{}' });
+    posted = true;
+    for (let i = 0; i < 4 && !invoiceNo; i++) {
+      if (i) await new Promise(r => setTimeout(r, 1500));
+      const now = (await arListInvoices(m.company.id, rec.soNo)).filter(x => !before.has(x.number)).sort((a, b) => String(b.number).localeCompare(String(a.number)));
+      if (now.length) invoiceNo = now[0].number;
+    }
+  } catch (e) { failMsg = e.message; }
+  try {
+    const stamp = nowIso();
+    if (posted) {
+      await arUpdate(rec, Object.assign(arValuesPatch(inp), {
+        status: AR_STATUS.PROCESSED, invoiceNo, postedDate: stamp, postedBy: currentAccount.username, financeReviewer: currentAccount.username, financeDecisionDate: stamp,
+        bcStatus: BC_STATUS.POSTED, bcNotes: 'Posted: ' + (invoiceNo || '(invoice number not found yet)') + ' from ' + rec.soNo + ', ' + fmtAmount(m.calc.gross, m.currency) + ', Document Date ' + inp.doc + ', Posting Date ' + inp.post + ', VAT Date ' + inp.vat + ', Due Date ' + inp.due,
+        historyLog: arLog(rec, currentAccount.username + ' posted the sales invoice ' + (invoiceNo || '(number not captured)') + ' in BC (invoice only).')
+      }));
+    } else {
+      await arUpdate(rec, { bcStatus: BC_STATUS.ISSUES, bcNotes: 'Not posted — ' + failMsg, historyLog: arLog(rec, currentAccount.username + ' tried to post in BC and failed: ' + failMsg) });
+    }
+  } catch (e) { /* the BC result matters more than this note */ }
+  arClosePostConfirm();
+  if (posted) {
+    showToast('Posted ' + (invoiceNo || 'the invoice') + ' in Business Central.' + (invoiceNo ? '' : ' The invoice number could not be read back — use "Find the posted invoice".'), invoiceNo ? 'success' : 'error');
+    await arNotifyRequester(rec, 'posted', '');
+  } else showToast('Not posted — ' + failMsg, 'error');
+  arRenderAll();
+  if (AR.ctx) arOpen(rec.id);
+}
+async function arFindInvoiceFor(){
+  const rec = AR.ctx.rec, btn = document.getElementById('ar-btn-find');
+  setBusy(btn, true, 'Looking…');
+  try {
+    const hit = await arFindSO(rec.bcCompany, rec.soNo);
+    const taken = new Set(AR.items.filter(a => a.id !== rec.id && a.invoiceNo).map(a => a.invoiceNo));
+    const list = (await arListInvoices(hit.company.id, rec.soNo)).filter(x => !taken.has(x.number)).sort((a, b) => String(b.number).localeCompare(String(a.number)));
+    if (!list.length) throw new Error('No posted invoice found for ' + rec.soNo + ' that is not already on another request.');
+    await arUpdate(rec, { invoiceNo: list[0].number, historyLog: arLog(rec, currentAccount.username + ' linked the posted invoice ' + list[0].number + '.') });
+    showToast('Linked ' + list[0].number + '.', 'success'); arRenderAll(); arOpen(rec.id);
+  } catch (e) { showToast(e.message, 'error'); setBusy(btn, false); }
+}
+/* Download the posted invoice PDF straight from Business Central. */
+async function arDownloadPdf(){
+  const rec = AR.ctx.rec, btn = document.getElementById('ar-btn-pdf');
+  setBusy(btn, true, 'Getting the PDF…');
+  try {
+    const companies = await bcCompanies();
+    const c = companies.find(x => arNorm(x.name) === arNorm(rec.bcCompany));
+    if (!c) throw new Error('BC company "' + rec.bcCompany + '" not found.');
+    const inv = await bcStd(c.id, '/salesInvoices?$filter=' + encodeURIComponent('number eq ' + odataStr(rec.invoiceNo)) + '&$select=id,number');
+    if (!inv.value.length) throw new Error('Invoice ' + rec.invoiceNo + ' was not found in BC.');
+    const id = inv.value[0].id;
+    const token = await getAccessToken(BC_SCOPES);
+    const base = BC_ROOT + '/v2.0/companies(' + c.id + ')/salesInvoices(' + id + ')/pdfDocument';
+    let res = await fetch(base + '(' + id + ')/pdfDocumentContent', { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) res = await fetch(base + '/pdfDocumentContent', { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) throw new Error('BC returned ' + res.status + ' when generating the PDF.');
+    const blob = new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Sales Invoice ' + String(rec.invoiceNo).replace(/[^A-Za-z0-9 ._-]/g, '_') + '.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) { showToast('Could not download the PDF: ' + e.message, 'error'); }
+  setBusy(btn, false);
+}
+
+/* ---------- Decisions & resubmit ---------- */
+async function arDecision(kind, btn){
+  const rec = AR.ctx.rec;
+  const comment = (document.getElementById('ar-comment').value || '').trim();
+  if (!comment) { showToast('Please enter a comment for the requester.', 'error'); return; }
+  setBusy(btn, true, 'Saving…');
+  try {
+    const status = kind === 'reject' ? AR_STATUS.REJECTED : AR_STATUS.INFO;
+    await arUpdate(rec, { status, financeReviewer: currentAccount.username, financeDecisionDate: nowIso(), financeComments: comment,
+      historyLog: arLog(rec, currentAccount.username + (kind === 'reject' ? ' rejected the request: ' : ' asked for more information: ') + comment) });
+    await arNotifyRequester(rec, kind, comment);
+    showToast(kind === 'reject' ? 'Request rejected.' : 'Sent back to the requester for more information.', 'success');
+    arCloseModal(); arRenderAll();
+  } catch (e) { showToast('Could not save: ' + e.message, 'error'); }
+  setBusy(btn, false);
+}
+async function arResubmit(btn){
+  const rec = AR.ctx.rec;
+  const note = (document.getElementById('ar-re-note').value || '').trim();
+  setBusy(btn, true, 'Resubmitting…');
+  try {
+    await arLoadItems();
+    const fresh = AR.items.find(r => r.id === rec.id) || rec;
+    const dup = arOpenFor({ no: fresh.soNo, company: fresh.bcCompany }, fresh.id);
+    if (dup) throw new Error('Another open AR request exists for ' + fresh.soNo + ' (' + dup.requestId + ').');
+    let links = []; try { links = JSON.parse(fresh.documentLinks || '[]'); } catch (e) {}
+    if (AR.reFiles.length) links = links.concat(await arUploadFiles(fresh, AR.reFiles));
+    const newNote = note ? (fresh.note ? fresh.note + '\n\n' : '') + '[' + new Date().toLocaleDateString('en-SG') + '] ' + note : fresh.note;
+    await arUpdate(fresh, { status: AR_STATUS.PENDING, note: newNote, documentLinks: JSON.stringify(links), historyLog: arLog(fresh, currentAccount.username + ' resubmitted the request' + (note ? ': ' + note : '.')) });
+    await arNotifyFinance(fresh);
+    showToast('Resubmitted to Finance.', 'success');
+    arCloseModal(); arRenderAll();
+  } catch (e) { showToast('Could not resubmit: ' + e.message, 'error'); }
+  setBusy(btn, false);
+}
+
+/* ---------- Emails ---------- */
+async function arNotifyFinance(rec){
+  if (!financeMembers.length) return;
+  try {
+    await sendGraphMail(financeMembers.map(m => m.email), '[AR Request] ' + rec.requestId + ' — ready for Finance review', [
+      'AR request ' + escapeHtml(rec.requestId) + ' is waiting for Finance.', '',
+      'Sales order: ' + escapeHtml(rec.soNo) + ' (' + escapeHtml(rec.bcCompany) + ')', 'Customer: ' + escapeHtml(rec.customer),
+      rec.amount ? 'Amount to invoice: ' + escapeHtml(fmtAmount(rec.amount, rec.currency)) : '',
+      'Requestor: ' + escapeHtml(rec.requestorName) + ' &lt;' + escapeHtml(rec.requestorEmail) + '&gt;', rec.note ? 'Note: ' + escapeHtml(rec.note) : '', '',
+      '<a href="' + escapeHtml(APP_URL) + '">Open the AP Request System</a> and go to the AR Requests tab to review it.'
+    ].filter(l => l !== ''));
+  } catch (e) { showToast('Request saved, but the Finance notification email could not be sent: ' + e.message, 'error'); }
+}
+async function arNotifyRequester(rec, kind, comment){
+  if (!rec.requestorEmail) return;
+  const what = { posted: 'posted — the sales invoice ' + escapeHtml(rec.invoiceNo || '') + ' has been created in Business Central', reject: 'rejected by Finance', info: 'sent back by Finance: more information is needed' }[kind];
+  try {
+    await sendGraphMail([rec.requestorEmail], '[AR Request] ' + rec.requestId + ' — ' + (kind === 'posted' ? 'invoice posted' : kind === 'reject' ? 'rejected by Finance' : 'more information needed'), [
+      'Your AR request ' + escapeHtml(rec.requestId) + ' (sales order ' + escapeHtml(rec.soNo) + ') was ' + what + '.', '',
+      comment ? '<strong>Finance\'s comment:</strong> ' + escapeHtml(comment) : '', '',
+      '<a href="' + escapeHtml(APP_URL) + '">Open the AP Request System</a> and go to the AR Requests tab to view it.'
+    ].filter(l => l !== ''));
+  } catch (e) { showToast('Saved, but the notification email to the requester could not be sent: ' + e.message, 'error'); }
+}
+</script>
+
 <script>
 /* Desk: hide / show the side menu (visual only; remembered per browser) */
 (function(){
