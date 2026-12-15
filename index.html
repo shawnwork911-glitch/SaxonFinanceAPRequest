@@ -3656,7 +3656,7 @@ function wisePanelHtml(record){
     wiseScanBoxHtml(record) +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Account holder name <span class="req">*</span></label><input class="text-field" id="wise-holder" value="' + escapeHtml(record.vendorName || '') + '"></div>' +
-      '<div class="field-row"><label class="field-label">Reference on the transfer</label><input class="text-field" id="wise-ref" maxlength="35" value="' + escapeHtml(String(record.requestId || '').slice(0, 35)) + '"></div>' +
+      '<div class="field-row"><label class="field-label">Reference on the transfer</label><input class="text-field" id="wise-ref" maxlength="35" value="' + escapeHtml(String(record.invoiceNumber || record.requestId || '').slice(0, 35)) + '"></div>' +
     '</div>' +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Recipient account type <span class="req">*</span></label>' +
