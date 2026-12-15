@@ -3635,12 +3635,25 @@ async function wiseRows(record){
     .map(i => ({ id: i.id, status: g(i, 'Wise Status'), transfer: g(i, 'Wise Transfer ID'), message: g(i, 'Wise Message'), amount: g(i, 'Amount'), currency: g(i, 'Currency'), by: g(i, 'Requested By'), created: i.createdDateTime }))
     .sort((a, b) => Number(b.id) - Number(a.id));
 }
+function wiseScanBoxHtml(record){
+  const docs = parseDocLinks(record.documentLinks).filter(d => d && d.url && /\.(pdf|png|jpe?g)$/i.test(d.name || ''));
+  const pick = docs.find(d => /invoice/i.test(d.name)) || docs[0];
+  return '<div class="field-row" style="margin-bottom:12px; padding:10px 12px; border:1px dashed var(--line); border-radius:8px;">' +
+    '<label class="field-label">Auto-fill from the supplier invoice (optional)</label>' +
+    (docs.length ? '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">' +
+      '<select class="filter-select" id="wise-doc-pick" style="max-width:360px;">' + docs.map(d => '<option value="' + escapeHtml(d.url) + '"' + (d === pick ? ' selected' : '') + '>' + escapeHtml(d.name) + '</option>').join('') + '</select>' +
+      '<button type="button" class="btn btn-ghost" onclick="wiseScanAttached()">Read attached document</button></div>' : '') +
+    '<div><input type="file" accept=".pdf,image/*" onchange="wiseScanUpload(this)"></div>' +
+    '<div class="field-hint" id="wise-scan-note" style="margin-top:6px;">Reads the bank details and supplier address in your browser; nothing is sent anywhere. You can check and edit every box before sending.</div>' +
+  '</div>';
+}
 function wisePanelHtml(record){
   if (!isFinanceUser()) return '';
   return '<hr class="section-divider"><div id="wise-panel">' +
     '<h3 style="margin:0 0 6px;">Pay via Wise</h3>' +
     '<div class="field-hint" style="margin-bottom:10px;">Creates a Wise transfer of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> in Wise. Depending on how the flow is set up, it is either left as a draft for you to fund in Wise, or funded straight from your Wise balance (real money). Bank details are used once and are not kept.</div>' +
     '<div id="wise-status" class="field-hint" style="margin-bottom:10px;">Checking for earlier Wise payments…</div>' +
+    wiseScanBoxHtml(record) +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Account holder name <span class="req">*</span></label><input class="text-field" id="wise-holder" value="' + escapeHtml(record.vendorName || '') + '"></div>' +
       '<div class="field-row"><label class="field-label">Reference on the transfer</label><input class="text-field" id="wise-ref" maxlength="35" value="' + escapeHtml(String(record.requestId || '').slice(0, 35)) + '"></div>' +
@@ -3714,6 +3727,155 @@ function wiseReadDetails(){
   details.address = { country, city: val('wise-addr-city'), firstLine: val('wise-addr-line1'), postCode: val('wise-addr-post') };
   if (val('wise-addr-state')) details.address.state = val('wise-addr-state');
   return { type, details };
+}
+/* ---- Invoice reader for the Wise form: reads a supplier invoice (PDF or photo) in the browser and fills the form ----
+   Nothing is uploaded anywhere: PDF text is read with pdf.js; scans and photos are read with Tesseract OCR, both running in this browser.
+   Whatever it finds is only a suggestion: Finance checks and edits every box before pressing Send to Wise. */
+const WISE_COUNTRY_CODES = { 'thailand':'TH','singapore':'SG','malaysia':'MY','indonesia':'ID','vietnam':'VN','viet nam':'VN','philippines':'PH','china':'CN','hong kong':'HK','india':'IN','japan':'JP','south korea':'KR','korea':'KR','taiwan':'TW','australia':'AU','new zealand':'NZ','united kingdom':'GB','uk':'GB','united states':'US','usa':'US','canada':'CA','germany':'DE','france':'FR','netherlands':'NL','spain':'ES','italy':'IT','switzerland':'CH','united arab emirates':'AE','uae':'AE','cambodia':'KH','laos':'LA','myanmar':'MM','brunei':'BN','sri lanka':'LK','bangladesh':'BD','pakistan':'PK' };
+const WISE_IBAN_LEN = { DE:22, GB:22, FR:27, NL:18, ES:24, IT:27, CH:21, BE:16, AT:20, IE:22, PT:25, LU:20, FI:18, DK:18, SE:24, NO:15, PL:28, CZ:24, HU:28, RO:24, BG:22, GR:27, LT:20, LV:21, EE:20, SK:24, SI:19, HR:21, CY:28, MT:31, AE:23 };
+const WISE_CC_VALUES = Object.values(WISE_COUNTRY_CODES);
+function wiseCountryIn(text){
+  const t = ' ' + String(text || '').toLowerCase().replace(/[^a-z ]+/g, ' ') + ' ';
+  let best = '';
+  Object.keys(WISE_COUNTRY_CODES).forEach(n => { if (t.indexOf(' ' + n + ' ') !== -1 && n.length > best.length) best = n; });
+  return best ? WISE_COUNTRY_CODES[best] : '';
+}
+/* text -> { found: { holder, swift, account, iban, address:{country,city,firstLine,postCode} }, notes: [..] } */
+function wiseParseInvoiceText(text){
+  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const all = lines.join('\n');
+  const out = { holder: '', swift: '', account: '', iban: '', address: {} };
+  let m;
+  if ((m = all.match(/\bIBAN\s*(?:No\.?|Number|Code)?\s*[:：]?\s*([A-Za-z]{2}\d{2}(?:[ ]?[A-Za-z0-9]{1,4}){3,8})/i))) {
+    const raw = m[1].replace(/\s+/g, '').toUpperCase();
+    const len = WISE_IBAN_LEN[raw.slice(0, 2)];          // cut off anything that runs past the real IBAN length (e.g. a "BIC" label that follows)
+    out.iban = len ? raw.slice(0, len) : raw.slice(0, 34);
+  }
+  if ((m = all.match(/\b(?:SWIFT|BIC)(?:\s*(?:code|\/\s*BIC|no\.?))?\s*[:：]?\s*([A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?)\b/i))) out.swift = m[1].toUpperCase();
+  if ((m = all.match(/\bAccount\s*(?:Number|No\.?|#)\s*[:：]?\s*([0-9][0-9 \-]{4,26}[0-9])/i))) out.account = m[1].replace(/[\s\-]+/g, '');
+  if ((m = all.match(/\bAccount\s*(?:Name|Holder(?:\s*Name)?)\s*[:：]?\s*([^\n]+)/i))) {
+    out.holder = m[1].replace(/\s*\((?:Mr|Ms|Mrs|Dr)\b.*$/i, '').replace(/\s*[|:;]+\s*$/, '').trim();
+  }
+  // Supplier address: the last comma-separated line ending in a post code, above the "TO:" / "Bill to" block.
+  const toIdx = lines.findIndex(l => /^(?:TO|Bill\s*To|Customer|Invoice\s*To)\s*[:：]/i.test(l));
+  const head = toIdx > 0 ? lines.slice(0, toIdx) : lines.slice(0, 12);
+  const cands = head.filter(l => (l.match(/,/g) || []).length >= 2 && /\b\d{4,6}\b\s*$/.test(l.replace(/[.,]+$/, '')) && (l.match(/[A-Za-z]/g) || []).length > l.length * 0.5);
+  let addr = cands.length ? cands[cands.length - 1].replace(/[.,]+$/, '') : '';
+  if (addr) {
+    addr = addr.replace(/^.*?\((?:Head|Registered|Main)\s*Office\)\s*/i, '');
+    addr = addr.replace(/^.*?\b(?:Co\.?,?\s*Ltd\.?|Pte\.?\s*Ltd\.?|Sdn\.?\s*Bhd\.?|Limited|Inc\.?|LLC|GmbH|Corp(?:oration)?\.?)\s*/i, '');
+    const pm = addr.match(/^(.*?)[\s,]*(\d{4,6})$/);
+    if (pm) {
+      out.address.postCode = pm[2];
+      const parts = pm[1].split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length >= 2) { out.address.city = parts[parts.length - 1]; out.address.firstLine = parts.slice(0, -1).join(', '); }
+      else if (parts.length === 1) out.address.firstLine = parts[0];
+      const c = wiseCountryIn(addr); if (c) out.address.country = c;
+    }
+  }
+  if (!out.address.country) {
+    const sw = out.swift ? out.swift.slice(4, 6) : '';
+    if (sw && WISE_CC_VALUES.indexOf(sw) !== -1) out.address.country = sw;       // the 5th-6th letters of a SWIFT code are the bank's country
+    else if (out.iban) out.address.country = out.iban.slice(0, 2);
+  }
+  return out;
+}
+
+const WISE_PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+const WISE_PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+const WISE_TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+const WISE_TESS_LANG = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int';
+const WISE_SCRIPTS = {};
+function wiseLoadScript(src){
+  if (!WISE_SCRIPTS[src]) WISE_SCRIPTS[src] = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.onload = res;
+    s.onerror = () => { delete WISE_SCRIPTS[src]; rej(new Error('Could not load the reader from ' + src.split('/')[2] + ' (is it blocked on this network?)')); };
+    document.head.appendChild(s);
+  });
+  return WISE_SCRIPTS[src];
+}
+async function wiseOcrCanvas(canvas, note){
+  await wiseLoadScript(WISE_TESS);
+  const r = await Tesseract.recognize(canvas, 'eng', { langPath: WISE_TESS_LANG, logger: m => { if (m && m.status === 'recognizing text') note('Reading the invoice… ' + Math.round(m.progress * 100) + '%'); } });
+  return (r && r.data && r.data.text) || '';
+}
+/* PDF with a text layer -> its text; scanned PDF or photo -> OCR. Everything runs in this browser. */
+async function wiseReadDocument(blob, name, note){
+  const isPdf = /pdf/i.test(blob.type) || /\.pdf$/i.test(name || '');
+  if (!isPdf) {
+    const bmp = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas'); canvas.width = bmp.width; canvas.height = bmp.height;
+    canvas.getContext('2d').drawImage(bmp, 0, 0);
+    return wiseOcrCanvas(canvas, note);
+  }
+  await wiseLoadScript(WISE_PDFJS);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = WISE_PDFJS_WORKER;
+  const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+  const pages = Math.min(pdf.numPages, 3);
+  let text = '';
+  for (let p = 1; p <= pages; p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const rows = {};
+    tc.items.forEach(it => { const y = Math.round(it.transform[5] / 3); (rows[y] = rows[y] || []).push(it); });
+    Object.keys(rows).map(Number).sort((a, b) => b - a).forEach(y => {
+      text += rows[y].sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str).join(' ') + '\n';
+    });
+  }
+  if (text.replace(/\s/g, '').length >= 40) return text;
+  text = '';                                         // no text layer (a scan): read the page images instead
+  for (let p = 1; p <= pages; p++) {
+    note('Reading page ' + p + ' of ' + pages + '…');
+    const page = await pdf.getPage(p), vp = page.getViewport({ scale: 2.5 });
+    const canvas = document.createElement('canvas'); canvas.width = vp.width; canvas.height = vp.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    text += (await wiseOcrCanvas(canvas, note)) + '\n';
+  }
+  return text;
+}
+function wiseApplyParsed(f){
+  const filled = [], missing = [];
+  const mark = el => { el.style.outline = '2px solid #c9a13b'; el.addEventListener('input', () => { el.style.outline = ''; }, { once: true }); };
+  const put = (el, v, label) => { if (el && v) { el.value = v; mark(el); filled.push(label); } else missing.push(label); };
+  put(document.getElementById('wise-holder'), f.holder, 'Account holder');
+  const sel = document.getElementById('wise-type');
+  const want = (f.iban && !f.swift) ? 'iban' : (f.swift ? 'swift' : '');
+  if (want && sel.value !== want) { sel.value = want; wiseRenderFields(); }
+  const field = k => document.querySelector('#wise-fields .wise-field[data-k="' + k + '"]');
+  if (sel.value === 'iban') put(field('IBAN'), f.iban, 'IBAN');
+  else if (sel.value === 'swift') { put(field('swiftCode'), f.swift, 'SWIFT / BIC'); put(field('accountNumber'), f.account, 'Account number'); }
+  const a = f.address || {};
+  put(document.getElementById('wise-addr-country'), a.country, 'Country');
+  put(document.getElementById('wise-addr-city'), a.city, 'City');
+  put(document.getElementById('wise-addr-line1'), a.firstLine, 'Address line 1');
+  put(document.getElementById('wise-addr-post'), a.postCode, 'Post code');
+  return { filled, missing };
+}
+async function wiseScanBlob(blob, name){
+  const note = document.getElementById('wise-scan-note'); if (!note) return;
+  const say = t => { note.textContent = t; };
+  try {
+    say('Reading ' + (name || 'the document') + '… the first time this can take a minute while the reader loads.');
+    const text = await wiseReadDocument(blob, name, say);
+    const r = wiseApplyParsed(wiseParseInvoiceText(text));
+    note.innerHTML = r.filled.length
+      ? 'Filled from the invoice (highlighted): <b>' + escapeHtml(r.filled.join(', ')) + '</b>.' + (r.missing.length ? ' Not found, please type: <b>' + escapeHtml(r.missing.join(', ')) + '</b>.' : '') +
+        ' <b>Check every box against the invoice before you send</b>: automatic reading can make mistakes.'
+      : 'Could not find bank details on this document. Please fill the boxes in by hand.';
+  } catch (e) { note.innerHTML = '<span style="color:var(--bad);">' + escapeHtml(e.message || String(e)) + ' Please fill the boxes in by hand.</span>'; }
+}
+function wiseScanUpload(inp){ const f = inp.files && inp.files[0]; if (f) wiseScanBlob(f, f.name); inp.value = ''; }
+async function wiseScanAttached(){
+  const sel = document.getElementById('wise-doc-pick'); if (!sel || !sel.value) return;
+  const note = document.getElementById('wise-scan-note');
+  try {
+    note.textContent = 'Opening the attached document…';
+    const url = sel.value;
+    const enc = 'u!' + btoa(url).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
+    const token = await getAccessToken();
+    const res = await fetch('https://graph.microsoft.com/v1.0/shares/' + enc + '/driveItem/content', { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) throw new Error('Could not open the attached file (' + res.status + ').');
+    await wiseScanBlob(await res.blob(), sel.options[sel.selectedIndex].text);
+  } catch (e) { note.innerHTML = '<span style="color:var(--bad);">' + escapeHtml(e.message || String(e)) + ' Upload the invoice with the button instead, or fill the boxes in by hand.</span>'; }
 }
 async function wiseRefreshPanel(recordId){
   const record = findRecord(recordId);
