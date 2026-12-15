@@ -3651,6 +3651,17 @@ function wisePanelHtml(record){
       '<div class="field-row"><label class="field-label">Account holder is a</label><select class="text-field" id="wise-legal"><option value="BUSINESS">Business</option><option value="PRIVATE">Individual</option></select></div>' +
     '</div>' +
     '<div id="wise-fields"></div>' +
+    '<div class="field-label" style="margin:12px 0 4px;">Recipient address <span class="req">*</span></div>' +
+    '<div class="field-hint" style="margin-bottom:6px;">Wise requires the recipient\'s address for this payment (the beneficiary\'s registered address, as on the invoice).</div>' +
+    '<div class="grid-2">' +
+      '<div class="field-row"><label class="field-label">Country (2-letter code, e.g. TH, SG, MY) <span class="req">*</span></label><input class="text-field" id="wise-addr-country" maxlength="2" style="text-transform:uppercase;" autocomplete="off"></div>' +
+      '<div class="field-row"><label class="field-label">City <span class="req">*</span></label><input class="text-field" id="wise-addr-city" autocomplete="off"></div>' +
+    '</div>' +
+    '<div class="field-row"><label class="field-label">Address line 1 (street) <span class="req">*</span></label><input class="text-field" id="wise-addr-line1" autocomplete="off"></div>' +
+    '<div class="grid-2">' +
+      '<div class="field-row"><label class="field-label">Post code <span class="req">*</span></label><input class="text-field" id="wise-addr-post" autocomplete="off"></div>' +
+      '<div class="field-row"><label class="field-label">State / province (if any)</label><input class="text-field" id="wise-addr-state" autocomplete="off"></div>' +
+    '</div>' +
     '<div class="btn-row"><button type="button" class="btn btn-gold" id="wise-send-btn" onclick="wiseSubmit()">Send to Wise</button></div>' +
   '</div>';
 }
@@ -3694,6 +3705,14 @@ function wiseReadDetails(){
     }
     if (!n) { showToast('Add at least one bank detail field.', 'error'); return null; }
   }
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const country = val('wise-addr-country').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) { showToast('Please enter the recipient country as a 2-letter code (e.g. TH).', 'error'); return null; }
+  if (!val('wise-addr-city')) { showToast('Please enter the recipient city.', 'error'); return null; }
+  if (!val('wise-addr-line1')) { showToast('Please enter the recipient address line 1.', 'error'); return null; }
+  if (!val('wise-addr-post')) { showToast('Please enter the recipient post code.', 'error'); return null; }
+  details.address = { country, city: val('wise-addr-city'), firstLine: val('wise-addr-line1'), postCode: val('wise-addr-post') };
+  if (val('wise-addr-state')) details.address.state = val('wise-addr-state');
   return { type, details };
 }
 async function wiseRefreshPanel(recordId){
