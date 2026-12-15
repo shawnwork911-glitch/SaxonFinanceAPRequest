@@ -3621,6 +3621,10 @@ async function wiseList(){
   WISE.lid = lid; WISE.col = col;
   return WISE;
 }
+/* What the Wise Status column means. Only these count as "Wise has the transfer"; Queued / Processing are still in flight;
+   anything else (Failed, Not Processed, Rejected, Error, Cancelled, blank ...) means nothing reached Wise, so a retry is allowed. */
+function wiseIsSent(status){ return /^(transfer created|draft in wise|paid|check wise)/i.test(String(status || '').trim()); }
+function wiseIsInFlight(status){ return /^(queued|processing)/i.test(String(status || '').trim()); }
 async function wiseRows(record){
   const { lid, col } = await wiseList();
   const items = [];
@@ -3725,7 +3729,7 @@ async function wiseSubmit(){
   try {
     setBusy(btn, true);
     const earlier = await wiseRows(record);
-    const live = earlier.find(r => !/^(failed|rejected|error)/i.test(r.status));
+    const live = earlier.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status));
     if (live) { showToast('A Wise payment for this request already exists (' + (live.status || 'Queued') + '). Not sending another.', 'error'); setBusy(btn, false); wiseRefreshPanel(record.id); return; }
     const { lid, col } = await wiseList();
     const f = { Title: record.requestId };
@@ -3741,7 +3745,7 @@ async function wiseSubmit(){
       await new Promise(r => setTimeout(r, 5000));
       if (!document.getElementById('wise-status')) return;   // modal closed
       const row = await wiseRefreshPanel(record.id);
-      if (row && row.status && row.status !== 'Queued' && row.status !== 'Processing') break;
+      if (row && row.status && !wiseIsInFlight(row.status)) break;
     }
   } catch (e) { showToast('Could not send to Wise: ' + e.message, 'error'); }
   finally { try { setBusy(btn, false); } catch (e) {} }
@@ -3790,9 +3794,9 @@ function renderPaymentReview(){
       statusCell = '<span class="status-pill verify-ok">Paid via ' + escapeHtml(prMethodLabel(r.payMethod)) + '</span>' +
         '<div class="muted small">' + escapeHtml((r.payMethodBy || '').split('@')[0]) + (r.payMethodDate ? ' · ' + fmtDateTime(r.payMethodDate) : '') +
         (r.payMethodNote ? '<br>' + escapeHtml(r.payMethodNote) : '') + '</div>';
-      actionCell = r.payMethod === 'Wise'
-        ? '<button type="button" class="btn btn-ghost" onclick="openWisePayment(\'' + id + '\')">View Wise</button>'
-        : '<button type="button" class="btn btn-ghost" onclick="prUndo(\'' + id + '\')">Undo</button>';
+      actionCell = (r.payMethod === 'Wise'
+        ? '<button type="button" class="btn btn-ghost" onclick="openWisePayment(\'' + id + '\')">View Wise</button> '
+        : '') + '<button type="button" class="btn btn-ghost" onclick="prUndo(\'' + id + '\')">Undo</button>';
     } else {
       statusCell = '<span class="status-pill status-pending-finance">To be paid</span>';
       const cur = keep[id] || '';
@@ -3843,16 +3847,19 @@ async function prSubmit(id){
 }
 async function prUndo(id){
   const record = findRecord(id);
-  if (!record || !isFinanceUser() || record.payMethod !== 'OCBC') return;
+  if (!record || !isFinanceUser() || !record.payMethod) return;
   if (!(await prColumnsOk())) return;
-  if (!confirm('Remove the OCBC payment record for this request?')) return;
+  const wasWise = record.payMethod === 'Wise';
+  if (!confirm(wasWise
+    ? 'Remove the "Paid via Wise" record for this request?\n\nThis only clears the record here. It does NOT cancel anything in Wise. Check Wise first: if a transfer or draft already exists for this request, do not send it again.'
+    : 'Remove the OCBC payment record for this request?')) return;
   try {
     await updateRequestItem(record.id, {
       payMethod: '', payMethodBy: '', payMethodDate: '', payMethodNote: '',
-      historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) removed the OCBC payment record.')
+      historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) removed the ' + record.payMethod + ' payment record.')
     });
     await refreshAll();
-    showToast('OCBC payment record removed.', 'success');
+    showToast('Payment record removed.', 'success');
   } catch (e) { showToast('Could not update: ' + e.message, 'error'); }
 }
 /* Wise pop-up: the Pay via Wise form (wisePanelHtml) shown in the shared modal. */
@@ -3872,7 +3879,7 @@ function openWisePayment(id){
 async function wiseMaybeRecord(record, row){
   try {
     if (!row || !row.status || !modalContext || modalContext.mode !== 'wise') return;
-    if (/^(queued|processing)/i.test(row.status) || /^(failed|rejected|error)/i.test(row.status)) return;
+    if (!wiseIsSent(row.status)) return;   // only a status that means Wise really has the transfer
     const fresh = findRecord(record.id) || record;
     if (fresh.payMethod || prRecording[fresh.id]) return;
     if (!(await prColumnsOk())) return;
