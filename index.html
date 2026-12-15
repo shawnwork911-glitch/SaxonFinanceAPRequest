@@ -1128,6 +1128,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
             <option value="OCBC">OCBC</option>
             <option value="Wise">Wise</option>
           </select>
+          <button type="button" class="btn btn-ghost" onclick="prLoadWise(true)" title="Re-read the Wise status of Wise payments">Check Wise status</button>
           <button type="button" class="btn btn-ghost" onclick="refreshAll()">Refresh</button>
         </div>
       </div>
@@ -3651,7 +3652,8 @@ function wisePanelHtml(record){
   if (!isFinanceUser()) return '';
   return '<hr class="section-divider"><div id="wise-panel">' +
     '<h3 style="margin:0 0 6px;">Pay via Wise</h3>' +
-    '<div class="field-hint" style="margin-bottom:10px;">Creates a Wise transfer of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> in Wise. Depending on how the flow is set up, it is either left as a draft for you to fund in Wise, or funded straight from your Wise balance (real money). Bank details are used once and are not kept.</div>' +
+    '<div class="field-hint" style="margin-bottom:10px;">Creates a Wise transfer of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> in Wise. It is created as a draft only: nothing is paid until the approver reviews and funds it in Wise. Bank details are used once and are not kept.</div>' +
+    '<div class="field-hint" style="margin-bottom:10px; padding:8px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn);"><b>Transfer created as a draft:</b> the approver must review and fund it in Wise. The payment is not made until it is funded. Payment Review shows its Wise status once it is.</div>' +
     '<div id="wise-status" class="field-hint" style="margin-bottom:10px;">Checking for earlier Wise payments…</div>' +
     wiseScanBoxHtml(record) +
     '<div class="grid-2">' +
@@ -3940,6 +3942,38 @@ async function wiseSubmit(){
    PayMethod / PayMethodBy / PayMethodDate / PayMethodNote columns.
    ======================================================================= */
 const PAYREVIEW_FROM = '2026-12-01';
+/* Live Wise status of Wise payments: read from the Wise Payments list, which the "Wise payment status check" flow keeps up to date. */
+let prWise = { map: null, loading: false, at: 0 };
+async function prLoadWise(force){
+  if (prWise.loading) return;
+  if (!force && prWise.at && Date.now() - prWise.at < 60000) return;
+  if (!allItemsCache.some(r => prEligible(r) && r.payMethod === 'Wise')) return;
+  prWise.loading = true;
+  try {
+    const { lid, col } = await wiseList();
+    const items = [];
+    let url = '/sites/' + siteId + '/lists/' + lid + '/items?$expand=fields&$top=500';
+    while (url) { const d = await graphFetch(url); items.push(...d.value); url = d['@odata.nextLink']; }
+    const g = (i, dn) => { const v = i.fields[col[dn]]; return v == null ? '' : String(v).trim(); };
+    const map = {};
+    items.sort((a, b) => Number(a.id) - Number(b.id)).forEach(i => { map[i.fields.Title] = { status: g(i, 'Wise Status'), transfer: g(i, 'Wise Transfer ID'), message: g(i, 'Wise Message') }; });
+    prWise.map = map;
+  } catch (e) { prWise.map = prWise.map || {}; }
+  finally { prWise.loading = false; prWise.at = Date.now(); }
+  renderPaymentReview();
+  if (force) showToast('Wise status refreshed.', 'success');
+}
+function prWiseBadge(r){
+  if (!prWise.map) return '<div class="muted small">Checking Wise status…</div>';
+  const w = prWise.map[r.requestId];
+  if (!w) return '';
+  const s = (w.status || '').trim();
+  let cls = 'status-pill status-pending-finance', txt = 'Draft in Wise – waiting to be funded';
+  if (/^paid/i.test(s)) { cls = 'status-pill verify-ok'; txt = 'Funded in Wise – paid'; }
+  else if (/^(cancel|failed|not processed)/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = s + ' – not paid'; }
+  else if (/^check wise/i.test(s)) txt = 'Sent to Wise – check its status in Wise';
+  return '<div style="margin-top:4px;"><span class="' + cls + '">' + escapeHtml(txt) + '</span></div>';
+}
 let prRecording = {};   // request id -> true while a record is being written (stops double records)
 function prDateOf(r){
   const d = new Date(r.financeDecisionDate);
@@ -3974,7 +4008,7 @@ function renderPaymentReview(){
     if (r.payMethod) {
       statusCell = '<span class="status-pill verify-ok">Paid via ' + escapeHtml(prMethodLabel(r.payMethod)) + '</span>' +
         '<div class="muted small">' + escapeHtml((r.payMethodBy || '').split('@')[0]) + (r.payMethodDate ? ' · ' + fmtDateTime(r.payMethodDate) : '') +
-        (r.payMethodNote ? '<br>' + escapeHtml(r.payMethodNote) : '') + '</div>';
+        (r.payMethodNote ? '<br>' + escapeHtml(r.payMethodNote) : '') + '</div>' + (r.payMethod === 'Wise' ? prWiseBadge(r) : '');
       actionCell = (r.payMethod === 'Wise'
         ? '<button type="button" class="btn btn-ghost" onclick="openWisePayment(\'' + id + '\')">View Wise</button> '
         : '') + '<button type="button" class="btn btn-ghost" onclick="prUndo(\'' + id + '\')">Undo</button>';
@@ -3995,6 +4029,7 @@ function renderPaymentReview(){
       '</td><td>' + fmtDateTime(r.financeDecisionDate) + '</td><td>' + paymentRefCellHtml(r.paymentReference) +
       '</td><td>' + statusCell + '</td><td>' + actionCell + '</td></tr>';
   }).join('') : '<tr class="empty-row"><td colspan="8">' + (all.length ? 'Nothing matches these filters.' : 'No processed requests from December 2026 yet.') + '</td></tr>';
+  prLoadWise(false);   // fills in the live Wise status of Wise payments (throttled)
 }
 async function prColumnsOk(){
   const colMap = await getColumnMap();
