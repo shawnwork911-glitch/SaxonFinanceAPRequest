@@ -763,6 +763,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   <div class="grp">Review</div>
   <button class="tab-btn" data-view="approvals" id="tab-approvals" style="display:none;" onclick="switchTab('approvals')"><span class="ico">&#10003;</span>Approvals <span class="count zero" id="count-approvals">0</span></button>
   <button class="tab-btn" data-view="finance" id="tab-finance" style="display:none;" onclick="switchTab('finance')"><span class="ico">&#36;</span>Finance Queue <span class="count zero" id="count-finance">0</span></button>
+  <button class="tab-btn" data-view="payreview" id="tab-payreview" style="display:none;" onclick="switchTab('payreview')"><span class="ico">&#9741;</span>Payment Review <span class="count zero" id="count-payreview">0</span></button>
   <button class="tab-btn" data-view="dealorders" id="tab-dealorders" style="display:none;" onclick="switchTab('dealorders')"><span class="ico">&#9881;</span>Deal Orders <span class="count zero" id="count-dealorders">0</span></button>
   <div class="grp">Insights</div>
   <button class="tab-btn" data-view="analytics" onclick="switchTab('analytics')"><span class="ico">&#9636;</span>Analytics</button>
@@ -1103,6 +1104,37 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
       <table class="data-table">
         <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Outcome</th><th>Verification</th><th>Decided</th><th>Payment ref.</th><th><label class="bc-tick" title="Tick / untick every eligible row currently shown"><input type="checkbox" id="bc-select-all" onchange="handleBCSelectAll(this)"> Recorded in BC</label></th></tr></thead>
         <tbody id="finance-history-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ PAYMENT REVIEW (Finance only) ============ -->
+  <div class="view" id="view-payreview">
+    <div class="card">
+      <div class="toolbar-row">
+        <div>
+          <h2 style="margin:0;">Payment Review</h2>
+          <div class="muted small">Requests Finance has marked Processed from December 2026 onwards. Choose how each one is paid: OCBC is simply recorded; Wise opens the Wise payment form and is recorded once it has been sent.</div>
+        </div>
+        <div class="filters">
+          <input type="search" class="kw-search" id="pr-search" placeholder="Search vendor or document no." oninput="renderPaymentReview()" autocomplete="off">
+          <select class="filter-select" id="pr-status-filter" onchange="renderPaymentReview()">
+            <option value="open">To be paid</option>
+            <option value="done">Payment recorded</option>
+            <option value="">All</option>
+          </select>
+          <select class="filter-select" id="pr-method-filter" onchange="renderPaymentReview()">
+            <option value="">All methods</option>
+            <option value="OCBC">OCBC</option>
+            <option value="Wise">Wise</option>
+          </select>
+          <button type="button" class="btn btn-ghost" onclick="refreshAll()">Refresh</button>
+        </div>
+      </div>
+      <div class="currency-totals" id="pr-totals"></div>
+      <table class="data-table">
+        <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Processed</th><th>Payment ref.</th><th>Payment status</th><th>Pay by</th></tr></thead>
+        <tbody id="pr-table-body"></tbody>
       </table>
     </div>
   </div>
@@ -1676,7 +1708,11 @@ const DATA_FIELD_MAP = {
   /* Business Central link (see the "Business Central integration" section). Add these as
      Single line of text (PONumbers, BCStatus) and Multiple lines of text (BCNotes) columns.
      If they're missing the app still works — PO numbers just aren't remembered on the request. */
-  PONumbers: 'poNumbers', BCStatus: 'bcStatus', BCNotes: 'bcNotes'
+  PONumbers: 'poNumbers', BCStatus: 'bcStatus', BCNotes: 'bcNotes',
+  /* Payment Review tab (Finance only): how a Processed request was paid. Add four Single-line-of-text columns:
+     PayMethod ("OCBC" or "Wise"), PayMethodBy, PayMethodDate, PayMethodNote. If they are missing the tab still lists
+     requests, but a payment cannot be recorded (the app says so). */
+  PayMethod: 'payMethod', PayMethodBy: 'payMethodBy', PayMethodDate: 'payMethodDate', PayMethodNote: 'payMethodNote'
 };
 
 let currentAccount = null;
@@ -3666,6 +3702,7 @@ async function wiseRefreshPanel(recordId){
     if (!rows.length) { el.textContent = 'No Wise payment has been sent for this request yet.'; return null; }
     el.innerHTML = rows.map(r => '<div><b>' + escapeHtml(r.status || 'Queued') + '</b> – ' + escapeHtml(r.currency) + ' ' + escapeHtml(r.amount) + ' by ' + escapeHtml(r.by) +
       (r.transfer ? ' · Wise transfer ' + escapeHtml(r.transfer) : '') + (r.message ? '<div class="small">' + escapeHtml(r.message) + '</div>' : '') + '</div>').join('');
+    wiseMaybeRecord(record, rows[0]);   // records the payment in Payment Review once Wise has accepted it
     return rows[0];
   } catch (e) { el.innerHTML = '<span style="color:var(--bad);">' + escapeHtml(e.message) + '</span>'; return null; }
 }
@@ -3681,7 +3718,7 @@ async function wiseSubmit(){
   const type = read.type, details = read.details;
   const amount = Number(record.amount);
   if (!(amount > 0) || !record.currency) { showToast('This request has no valid amount / currency.', 'error'); return; }
-  if (record.status !== STATUS.PENDING_FINANCE) { showToast('Only requests that are Approved – Pending Finance can be paid through Wise.', 'error'); return; }
+  if (record.status !== STATUS.PROCESSED) { showToast('Only Processed requests can be paid through Wise (Payment Review tab).', 'error'); return; }
   const sure = prompt('This will send ' + record.currency + ' ' + amount.toLocaleString() + ' to "' + holder + '" through Wise (it may be funded automatically, depending on the flow setting).\n\nType the currency and amount exactly as ' + record.currency + ' ' + amount + ' to confirm:');
   if (sure === null) return;
   if (sure.replace(/[\s,]/g, '').toUpperCase() !== (record.currency + amount).replace(/[\s,]/g, '').toUpperCase()) { showToast('That did not match, so nothing was sent.', 'error'); return; }
@@ -3710,11 +3747,150 @@ async function wiseSubmit(){
   finally { try { setBusy(btn, false); } catch (e) {} }
 }
 
+/* =======================================================================
+   PAYMENT REVIEW (Finance only)
+   Lists every request Finance marked Processed from PAYREVIEW_FROM onwards. For each one Finance picks
+   "Payment via OCBC" (recorded straight away) or "Payment via Wise" (opens the Wise form in a pop-up and is
+   recorded automatically once Wise has accepted the transfer). The choice is stored on the request in the
+   PayMethod / PayMethodBy / PayMethodDate / PayMethodNote columns.
+   ======================================================================= */
+const PAYREVIEW_FROM = '2026-12-01';
+let prRecording = {};   // request id -> true while a record is being written (stops double records)
+function prDateOf(r){
+  const d = new Date(r.financeDecisionDate);
+  if (!isNaN(d)) return localIsoDate(d);
+  return paymentDateOf(r) || '';
+}
+function prEligible(r){
+  if (r.status !== STATUS.PROCESSED) return false;
+  const d = prDateOf(r);
+  return !!d && d >= PAYREVIEW_FROM;
+}
+function prMethodLabel(m){ return m === 'Wise' ? 'Wise' : m === 'OCBC' ? 'OCBC' : (m || ''); }
+function renderPaymentReview(){
+  const body = document.getElementById('pr-table-body');
+  if (!body) return;
+  if (!isFinanceUser()) { body.innerHTML = ''; return; }   // Finance only
+  const all = allItemsCache.filter(prEligible);
+  const openCount = all.filter(r => !r.payMethod).length;
+  const badge = document.getElementById('count-payreview');
+  if (badge) { badge.textContent = openCount; badge.classList.toggle('zero', openCount === 0); }
+  const kw = kwValue('pr-search'), st = kwValue('pr-status-filter'), mf = kwValue('pr-method-filter');
+  // keep the choice the user has made in a row's drop-down while the table redraws
+  const keep = {};
+  body.querySelectorAll('select[data-prsel]').forEach(sel => { if (sel.value) keep[sel.dataset.prsel] = sel.value; });
+  const rows = all.filter(r => matchesKeyword(r, kw) &&
+      (st === 'open' ? !r.payMethod : st === 'done' ? !!r.payMethod : true) && (!mf || r.payMethod === mf))
+    .sort((a, b) => (b.financeDecisionDate || '').localeCompare(a.financeDecisionDate || ''));
+  renderCurrencyTotals('pr-totals', rows.filter(r => !r.payMethod));
+  body.innerHTML = rows.length ? rows.map(r => {
+    const id = r.id;
+    let statusCell, actionCell;
+    if (r.payMethod) {
+      statusCell = '<span class="status-pill verify-ok">Paid via ' + escapeHtml(prMethodLabel(r.payMethod)) + '</span>' +
+        '<div class="muted small">' + escapeHtml((r.payMethodBy || '').split('@')[0]) + (r.payMethodDate ? ' · ' + fmtDateTime(r.payMethodDate) : '') +
+        (r.payMethodNote ? '<br>' + escapeHtml(r.payMethodNote) : '') + '</div>';
+      actionCell = r.payMethod === 'Wise'
+        ? '<button type="button" class="btn btn-ghost" onclick="openWisePayment(\'' + id + '\')">View Wise</button>'
+        : '<button type="button" class="btn btn-ghost" onclick="prUndo(\'' + id + '\')">Undo</button>';
+    } else {
+      statusCell = '<span class="status-pill status-pending-finance">To be paid</span>';
+      const cur = keep[id] || '';
+      actionCell = '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+        '<select class="filter-select" data-prsel="' + id + '" id="pr-sel-' + id + '">' +
+          '<option value="">Select…</option>' +
+          '<option value="OCBC"' + (cur === 'OCBC' ? ' selected' : '') + '>Payment via OCBC</option>' +
+          '<option value="Wise"' + (cur === 'Wise' ? ' selected' : '') + '>Payment via Wise</option>' +
+        '</select>' +
+        '<button type="button" class="btn btn-gold" onclick="prSubmit(\'' + id + '\')">Confirm</button></div>';
+    }
+    return '<tr style="cursor:default;"><td>' + escapeHtml(r.invoiceNumber || '—') + urgentTag(r) +
+      '<div><a href="#" class="small" onclick="openDetail(\'' + id + '\',\'mine\'); return false;">View request</a></div></td>' +
+      '<td>' + escapeHtml(r.department) + '</td><td>' + escapeHtml(r.vendorName) + '</td><td>' + fmtAmount(r.amount, r.currency) +
+      '</td><td>' + fmtDateTime(r.financeDecisionDate) + '</td><td>' + paymentRefCellHtml(r.paymentReference) +
+      '</td><td>' + statusCell + '</td><td>' + actionCell + '</td></tr>';
+  }).join('') : '<tr class="empty-row"><td colspan="8">' + (all.length ? 'Nothing matches these filters.' : 'No processed requests from December 2026 yet.') + '</td></tr>';
+}
+async function prColumnsOk(){
+  const colMap = await getColumnMap();
+  if (colMap['PayMethod'] && colMap['PayMethodBy'] && colMap['PayMethodDate'] && colMap['PayMethodNote']) return true;
+  showToast('The payment columns are missing on the SharePoint list. Add Single line of text columns PayMethod, PayMethodBy, PayMethodDate and PayMethodNote, then refresh.', 'error');
+  return false;
+}
+async function prRecord(record, method, note){
+  const who = currentAccount.username;
+  await updateRequestItem(record.id, {
+    payMethod: method, payMethodBy: who, payMethodDate: nowIso(), payMethodNote: note || '',
+    historyLog: appendHistory(record.historyLog, who + ' (Finance) recorded payment via ' + method + (note ? ' (' + note + ')' : '') + '.')
+  });
+  await refreshAll();
+  if (modalContext && modalContext.mode === 'wise' && modalContext.record.id === record.id) modalContext.record = findRecord(record.id) || modalContext.record;
+}
+async function prSubmit(id){
+  const record = findRecord(id);
+  if (!record || !isFinanceUser()) return;
+  const sel = document.getElementById('pr-sel-' + id);
+  const method = sel ? sel.value : '';
+  if (!method) { showToast('Choose Payment via OCBC or Payment via Wise first.', 'error'); return; }
+  if (record.payMethod) { showToast('A payment is already recorded for this request.', 'error'); return; }
+  if (method === 'Wise') { openWisePayment(id); return; }
+  if (!(await prColumnsOk())) return;
+  if (!confirm('Record ' + fmtAmount(record.amount, record.currency) + ' to ' + (record.vendorName || 'the vendor') + ' as paid via OCBC?')) return;
+  try {
+    await prRecord(record, 'OCBC', '');
+    showToast('Recorded: payment via OCBC.', 'success');
+  } catch (e) { showToast('Could not record the payment: ' + e.message, 'error'); }
+}
+async function prUndo(id){
+  const record = findRecord(id);
+  if (!record || !isFinanceUser() || record.payMethod !== 'OCBC') return;
+  if (!(await prColumnsOk())) return;
+  if (!confirm('Remove the OCBC payment record for this request?')) return;
+  try {
+    await updateRequestItem(record.id, {
+      payMethod: '', payMethodBy: '', payMethodDate: '', payMethodNote: '',
+      historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) removed the OCBC payment record.')
+    });
+    await refreshAll();
+    showToast('OCBC payment record removed.', 'success');
+  } catch (e) { showToast('Could not update: ' + e.message, 'error'); }
+}
+/* Wise pop-up: the Pay via Wise form (wisePanelHtml) shown in the shared modal. */
+function openWisePayment(id){
+  const record = findRecord(id);
+  if (!record || !isFinanceUser()) return;
+  modalContext = { record, mode: 'wise' };
+  document.getElementById('modal-title').textContent = 'Pay via Wise — ' + record.requestId + ' — ' + record.vendorName;
+  document.getElementById('modal-body').innerHTML =
+    '<div class="field-hint">' + escapeHtml(record.invoiceNumber || '') + ' · ' + escapeHtml(record.department || '') + ' · ' + escapeHtml(fmtAmount(record.amount, record.currency)) +
+    '. This request is recorded as <b>Paid via Wise</b> in Payment Review as soon as Wise has accepted the transfer.</div>' + wisePanelHtml(record);
+  document.getElementById('modal-overlay').style.display = 'flex';
+  setTimeout(() => { wiseRenderFields(); wiseRefreshPanel(record.id); }, 60);
+}
+/* Called whenever the Wise panel reads the Wise Payments list: once the flow has moved past Queued/Processing
+   without failing, the request is recorded as paid via Wise (once). */
+async function wiseMaybeRecord(record, row){
+  try {
+    if (!row || !row.status || !modalContext || modalContext.mode !== 'wise') return;
+    if (/^(queued|processing)/i.test(row.status) || /^(failed|rejected|error)/i.test(row.status)) return;
+    const fresh = findRecord(record.id) || record;
+    if (fresh.payMethod || prRecording[fresh.id]) return;
+    if (!(await prColumnsOk())) return;
+    prRecording[fresh.id] = true;
+    try {
+      await prRecord(fresh, 'Wise', 'Wise ' + row.status + (row.transfer ? ' · transfer ' + row.transfer : ''));
+      showToast('Wise payment recorded in Payment Review.', 'success');
+    } finally { delete prRecording[fresh.id]; }
+  } catch (e) { showToast('Wise payment sent, but it could not be recorded: ' + e.message, 'error'); }
+}
+
 function switchTab(view){
+  if (view === 'payreview' && !isFinanceUser()) { showToast('Payment Review is only available to the Finance team.', 'error'); return; }
   currentView = view;
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   if (view === 'dealorders') dloShow();
+  if (view === 'payreview') renderPaymentReview();
   if (view === 'ar') arShow();
 }
 function setupRoleUI(){
@@ -3729,6 +3905,7 @@ function setupRoleUI(){
   badgesEl.textContent = '\u00B7 ' + badges.slice().reverse().join(' \u00B7 ');
   document.getElementById('tab-approvals').style.display = (depts.length || isSeniorApprover()) ? '' : 'none';
   document.getElementById('tab-finance').style.display = isFinanceUser() ? '' : 'none';
+  document.getElementById('tab-payreview').style.display = isFinanceUser() ? '' : 'none';
   document.getElementById('tab-dealorders').style.display = (isFinanceUser() || isAdminUser()) ? '' : 'none';
   document.getElementById('tab-admin').style.display = isAdminUser() ? '' : 'none';
 }
@@ -4542,7 +4719,7 @@ async function refreshAll(){
   document.getElementById('app-loading').style.display = 'block';
   try {
     allItemsCache = await fetchAllItems();
-    renderMineTable(); renderApprovalsTable(); renderFinanceTable(); renderAnalyticsAll();
+    renderMineTable(); renderApprovalsTable(); renderFinanceTable(); renderPaymentReview(); renderAnalyticsAll();
     renderNotifications();
   } catch (e) { showToast('Could not load requests: ' + e.message, 'error'); }
   document.getElementById('app-loading').style.display = 'none';
@@ -5187,8 +5364,6 @@ function renderModalBody(record, mode){
   }
   if (bcPanelApplies(record, mode)) html += bcPanelHtml(record, mode);
   if (mode === 'finance') {
-    html += wisePanelHtml(record);
-    setTimeout(() => { wiseRenderFields(); wiseRefreshPanel(record.id); }, 60);
     html += '<hr class="section-divider">' +
       paymentRefFieldsHtml('payment-ref', record, true) +
       '<div class="field-row"><label class="field-label">Comments (required when requesting more info or rejecting)</label>' +
