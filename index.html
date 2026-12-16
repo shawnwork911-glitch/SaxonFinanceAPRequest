@@ -1128,8 +1128,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
             <option value="OCBC">OCBC</option>
             <option value="Wise">Wise</option>
           </select>
-          <button type="button" class="btn btn-ghost" onclick="prLoadWise(true)" title="Re-read the Wise status of Wise payments">Check Wise status</button>
-          <button type="button" class="btn btn-ghost" onclick="refreshAll()">Refresh</button>
+          <button type="button" class="btn btn-ghost" onclick="prWise.at = 0; refreshAll()">Refresh</button>
         </div>
       </div>
       <div class="currency-totals" id="pr-totals"></div>
@@ -3742,6 +3741,47 @@ function wiseCountryIn(text){
   Object.keys(WISE_COUNTRY_CODES).forEach(n => { if (t.indexOf(' ' + n + ' ') !== -1 && n.length > best.length) best = n; });
   return best ? WISE_COUNTRY_CODES[best] : '';
 }
+/* The SWIFT / BIC code: find the label ("Swift code", "SWIFT/BIC", "BIC", "S.W.I.F.T" ...), then the first CAPITAL 8- or 11-character code after it,
+   on the same line or the next one. OCR often reads 0/O, 1/I, 5/S, 8/B wrongly, so the first six characters (letters only in a real code) are corrected. */
+function wiseFixSwift(tok){
+  const map = { '0':'O', '1':'I', '5':'S', '8':'B', '2':'Z', '6':'G' };
+  return tok.slice(0, 6).replace(/[0-9]/g, d => map[d] || d) + tok.slice(6);
+}
+function wiseSwiftCandidates(all){
+  const found = [], lab = /s\.?\s?w\.?\s?i\.?\s?f\.?\s?t|\bbic\b/gi;
+  let m;
+  while ((m = lab.exec(all))) {
+    const seg = all.slice(m.index + m[0].length, m.index + m[0].length + 90);
+    const toks = seg.match(/\b[A-Z0-9]{8}(?:[A-Z0-9]{3})?\b/g) || [];
+    for (const t of toks) {
+      const fixed = wiseFixSwift(t);
+      if ((fixed.slice(0, 6).match(/[A-Z]/g) || []).length === 6) { found.push(fixed); break; }
+    }
+  }
+  return found;
+}
+/* the most-read value wins; on a tie, one with a real country code (letters 5-6) wins */
+function wisePickCandidate(list, isSwift){
+  if (!list.length) return { value: '', alts: [] };
+  const count = {}; list.forEach(v => { count[v] = (count[v] || 0) + 1; });
+  const uniq = Object.keys(count);
+  const score = v => count[v] * 10 + (isSwift && WISE_CC_VALUES.indexOf(v.slice(4, 6)) !== -1 ? 5 : 0);
+  uniq.sort((x, y) => score(y) - score(x));
+  return { value: uniq[0], alts: uniq.slice(1) };
+}
+function wiseMergeParsed(list){
+  const first = k => { for (const o of list) if (o[k]) return o[k]; return ''; };
+  const res = { holder: first('holder'), iban: first('iban'), address: {}, warnings: [] };
+  ['country', 'city', 'firstLine', 'postCode'].forEach(k => { for (const o of list) if (o.address && o.address[k]) { res.address[k] = o.address[k]; break; } });
+  const sw = wisePickCandidate([].concat(...list.map(o => o.swiftC || [])), true);
+  const ac = wisePickCandidate([].concat(...list.map(o => o.accountC || [])), false);
+  res.swift = sw.value; res.account = ac.value;
+  if (sw.alts.length) res.warnings.push('The reader saw the SWIFT code two ways (' + [sw.value].concat(sw.alts).join(' / ') + '). Check it carefully against the invoice.');
+  if (ac.alts.length) res.warnings.push('The reader saw the account number two ways (' + [ac.value].concat(ac.alts).join(' / ') + '). Check it carefully against the invoice.');
+  if (!res.address.country && res.swift && WISE_CC_VALUES.indexOf(res.swift.slice(4, 6)) !== -1) res.address.country = res.swift.slice(4, 6);
+  if (res.swift && WISE_CC_VALUES.indexOf(res.swift.slice(4, 6)) === -1) res.warnings.push('Letters 5-6 of the SWIFT code (' + res.swift.slice(4, 6) + ') are not a country code I know. Check the code.');
+  return res;
+}
 /* text -> { found: { holder, swift, account, iban, address:{country,city,firstLine,postCode} }, notes: [..] } */
 function wiseParseInvoiceText(text){
   const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -3753,8 +3793,9 @@ function wiseParseInvoiceText(text){
     const len = WISE_IBAN_LEN[raw.slice(0, 2)];          // cut off anything that runs past the real IBAN length (e.g. a "BIC" label that follows)
     out.iban = len ? raw.slice(0, len) : raw.slice(0, 34);
   }
-  if ((m = all.match(/\b(?:SWIFT|BIC)(?:\s*(?:code|\/\s*BIC|no\.?))?\s*[:：]?\s*([A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?)\b/i))) out.swift = m[1].toUpperCase();
+  out.swiftC = wiseSwiftCandidates(all); out.swift = out.swiftC[0] || '';
   if ((m = all.match(/\bAccount\s*(?:Number|No\.?|#)\s*[:：]?\s*([0-9][0-9 \-]{4,26}[0-9])/i))) out.account = m[1].replace(/[\s\-]+/g, '');
+  out.accountC = out.account ? [out.account] : [];
   if ((m = all.match(/\bAccount\s*(?:Name|Holder(?:\s*Name)?)\s*[:：]?\s*([^\n]+)/i))) {
     out.holder = m[1].replace(/\s*\((?:Mr|Ms|Mrs|Dr)\b.*$/i, '').replace(/\s*[|:;]+\s*$/, '').trim();
   }
@@ -3774,6 +3815,18 @@ function wiseParseInvoiceText(text){
       else if (parts.length === 1) out.address.firstLine = parts[0];
       const c = wiseCountryIn(addr); if (c) out.address.country = c;
     }
+  }
+  if (!out.address.country) {
+    // the country named in the supplier's header, then in the bank branch address ("Address of the branch: ... THAILAND").
+    // Never the whole page: the customer's address (e.g. Singapore) and the subject line also name countries.
+    // A line that ends "...<post code>, THAILAND" is an address. Only lines above the customer block ("TO:") or in the bank section count.
+    const bankIdx = lines.findIndex(l => /Bank\s*Account\s*Information|Bank\s*Name/i.test(l));
+    const endsInCountry = l => { const mm = l.replace(/[.\s]+$/, '').match(/(?:\d|,)\s*([A-Za-z][A-Za-z ]{3,24})$/); return mm ? wiseCountryIn(mm[1]) : ''; };
+    const pool = [].concat(head, bankIdx >= 0 ? lines.slice(bankIdx) : []);
+    let c = '';
+    for (const l of pool) { c = endsInCountry(l); if (c) break; }
+    if (!c) c = wiseCountryIn(head.join(' '));
+    if (c) out.address.country = c;
   }
   if (!out.address.country) {
     const sw = out.swift ? out.swift.slice(4, 6) : '';
@@ -3798,8 +3851,13 @@ function wiseLoadScript(src){
 }
 async function wiseOcrCanvas(canvas, note){
   await wiseLoadScript(WISE_TESS);
-  const r = await Tesseract.recognize(canvas, 'eng', { langPath: WISE_TESS_LANG, logger: m => { if (m && m.status === 'recognizing text') note('Reading the invoice… ' + Math.round(m.progress * 100) + '%'); } });
-  return (r && r.data && r.data.text) || '';
+  const worker = await Tesseract.createWorker('eng', 1, { langPath: WISE_TESS_LANG, logger: m => { if (m && m.status === 'recognizing text') note('Reading the invoice… ' + Math.round(m.progress * 100) + '%'); } });
+  try {
+    const a = ((await worker.recognize(canvas)).data || {}).text || '';
+    await worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SINGLE_BLOCK });   // second look with a different page layout
+    const b = ((await worker.recognize(canvas)).data || {}).text || '';
+    return [a, b];
+  } finally { await worker.terminate(); }
 }
 /* PDF with a text layer -> its text; scanned PDF or photo -> OCR. Everything runs in this browser. */
 async function wiseReadDocument(blob, name, note){
@@ -3808,7 +3866,7 @@ async function wiseReadDocument(blob, name, note){
     const bmp = await createImageBitmap(blob);
     const canvas = document.createElement('canvas'); canvas.width = bmp.width; canvas.height = bmp.height;
     canvas.getContext('2d').drawImage(bmp, 0, 0);
-    return wiseOcrCanvas(canvas, note);
+    return wiseOcrCanvas(canvas, note);                         // [pass A, pass B]
   }
   await wiseLoadScript(WISE_PDFJS);
   pdfjsLib.GlobalWorkerOptions.workerSrc = WISE_PDFJS_WORKER;
@@ -3823,16 +3881,17 @@ async function wiseReadDocument(blob, name, note){
       text += rows[y].sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str).join(' ') + '\n';
     });
   }
-  if (text.replace(/\s/g, '').length >= 40) return text;
-  text = '';                                         // no text layer (a scan): read the page images instead
+  if (text.replace(/\s/g, '').length >= 40) return [text];
+  const texts = ['', ''];                              // no text layer (a scan): read the page images instead
   for (let p = 1; p <= pages; p++) {
     note('Reading page ' + p + ' of ' + pages + '…');
     const page = await pdf.getPage(p), vp = page.getViewport({ scale: 2.5 });
     const canvas = document.createElement('canvas'); canvas.width = vp.width; canvas.height = vp.height;
     await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-    text += (await wiseOcrCanvas(canvas, note)) + '\n';
+    const r = await wiseOcrCanvas(canvas, note);
+    texts[0] += r[0] + '\n'; texts[1] += r[1] + '\n';
   }
-  return text;
+  return texts;
 }
 function wiseApplyParsed(f){
   const filled = [], missing = [];
@@ -3857,10 +3916,12 @@ async function wiseScanBlob(blob, name){
   const say = t => { note.textContent = t; };
   try {
     say('Reading ' + (name || 'the document') + '… the first time this can take a minute while the reader loads.');
-    const text = await wiseReadDocument(blob, name, say);
-    const r = wiseApplyParsed(wiseParseInvoiceText(text));
+    const texts = await wiseReadDocument(blob, name, say);
+    const merged = wiseMergeParsed(texts.map(wiseParseInvoiceText));
+    const r = wiseApplyParsed(merged);
     note.innerHTML = r.filled.length
       ? 'Filled from the invoice (highlighted): <b>' + escapeHtml(r.filled.join(', ')) + '</b>.' + (r.missing.length ? ' Not found, please type: <b>' + escapeHtml(r.missing.join(', ')) + '</b>.' : '') +
+        (merged.warnings.length ? ' <span style="color:var(--warn);"><b>' + escapeHtml(merged.warnings.join(' ')) + '</b></span>' : '') +
         ' <b>Check every box against the invoice before you send</b>: automatic reading can make mistakes.'
       : 'Could not find bank details on this document. Please fill the boxes in by hand.';
   } catch (e) { note.innerHTML = '<span style="color:var(--bad);">' + escapeHtml(e.message || String(e)) + ' Please fill the boxes in by hand.</span>'; }
