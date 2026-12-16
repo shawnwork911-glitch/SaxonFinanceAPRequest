@@ -1712,7 +1712,9 @@ const DATA_FIELD_MAP = {
   /* Payment Review tab (Finance only): how a Processed request was paid. Add four Single-line-of-text columns:
      PayMethod ("OCBC" or "Wise"), PayMethodBy, PayMethodDate, PayMethodNote. If they are missing the tab still lists
      requests, but a payment cannot be recorded (the app says so). */
-  PayMethod: 'payMethod', PayMethodBy: 'payMethodBy', PayMethodDate: 'payMethodDate', PayMethodNote: 'payMethodNote'
+  PayMethod: 'payMethod', PayMethodBy: 'payMethodBy', PayMethodDate: 'payMethodDate', PayMethodNote: 'payMethodNote',
+  /* Optional 5th column, Multiple lines of text: WiseSent. Keeps a read-only summary of what was sent to Wise (account numbers masked). */
+  WiseSent: 'wiseSent'
 };
 
 let currentAccount = null;
@@ -3632,7 +3634,7 @@ async function wiseRows(record){
   while (url) { const d = await graphFetch(url); items.push(...d.value); url = d['@odata.nextLink']; }
   const g = (i, d) => { const v = i.fields[col[d]]; return v == null ? '' : String(v).trim(); };
   return items.filter(i => i.fields.Title === record.requestId)
-    .map(i => ({ id: i.id, status: g(i, 'Wise Status'), transfer: g(i, 'Wise Transfer ID'), message: g(i, 'Wise Message'), amount: g(i, 'Amount'), currency: g(i, 'Currency'), by: g(i, 'Requested By'), created: i.createdDateTime }))
+    .map(i => ({ id: i.id, status: g(i, 'Wise Status'), transfer: g(i, 'Wise Transfer ID'), message: g(i, 'Wise Message'), amount: g(i, 'Amount'), currency: g(i, 'Currency'), by: g(i, 'Requested By'), holder: g(i, 'Recipient Name'), type: g(i, 'Recipient Type'), reference: g(i, 'Reference'), created: i.createdDateTime }))
     .sort((a, b) => Number(b.id) - Number(a.id));
 }
 function wiseScanBoxHtml(record){
@@ -3654,6 +3656,8 @@ function wisePanelHtml(record){
     '<div class="field-hint" style="margin-bottom:10px;">Creates a Wise transfer of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> in Wise. It is created as a draft only: nothing is paid until the approver reviews and funds it in Wise. Bank details are used once and are not kept.</div>' +
     '<div class="field-hint" style="margin-bottom:10px; padding:8px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn);"><b>Transfer created as a draft:</b> the approver must review and fund it in Wise. The payment is not made until it is funded. Payment Review shows its Wise status once it is.</div>' +
     '<div id="wise-status" class="field-hint" style="margin-bottom:10px;">Checking for earlier Wise payments…</div>' +
+    '<div id="wise-sent" style="display:none;"></div>' +
+    '<div id="wise-form">' +
     wiseScanBoxHtml(record) +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Account holder name <span class="req">*</span></label><input class="text-field" id="wise-holder" value="' + escapeHtml(record.vendorName || '') + '"></div>' +
@@ -3677,7 +3681,49 @@ function wisePanelHtml(record){
       '<div class="field-row"><label class="field-label">State / province (if any)</label><input class="text-field" id="wise-addr-state" autocomplete="off"></div>' +
     '</div>' +
     '<div class="btn-row"><button type="button" class="btn btn-gold" id="wise-send-btn" onclick="wiseSubmit()">Send to Wise</button></div>' +
+    '</div>' +
   '</div>';
+}
+/* Once a payment has been sent to Wise (or is being sent), the form is replaced by a read-only summary of what was sent. */
+function wiseMask(k, v){
+  v = String(v || '');
+  if (/iban/i.test(k)) return v.length > 8 ? v.slice(0, 4) + ' •••• ' + v.slice(-4) : v;
+  if (/account/i.test(k)) return v.length > 4 ? '•••• ' + v.slice(-4) : v;
+  return v;
+}
+const WISE_FIELD_LABELS = { swiftCode: 'SWIFT / BIC', accountNumber: 'Account number', IBAN: 'IBAN', iban: 'IBAN', sortCode: 'Sort code', bsbCode: 'BSB', ifscCode: 'IFSC', abartn: 'ABA routing number', routingNumber: 'Routing number', legalType: 'Account holder is a' };
+function wiseSummaryFor(record, holder, type, ref, details, by, at){
+  const sum = { holder, ref, type, by, at, fields: [], address: '' };
+  Object.keys(details || {}).forEach(k => {
+    if (k === 'address') { const a = details.address || {}; sum.address = [a.firstLine, a.city, a.state, a.postCode, a.country].filter(Boolean).join(', '); return; }
+    const v = k === 'legalType' ? (details[k] === 'PRIVATE' ? 'Individual' : 'Business') : wiseMask(k, details[k]);
+    sum.fields.push([WISE_FIELD_LABELS[k] || k, v]);
+  });
+  return sum;
+}
+function wiseShowSent(record, row){
+  const form = document.getElementById('wise-form'), box = document.getElementById('wise-sent');
+  if (!form || !box) return;
+  let sum = null;
+  try { sum = record.wiseSent ? JSON.parse(record.wiseSent) : null; } catch (e) {}
+  const rowsHtml = [];
+  const add = (k, v) => { if (v) rowsHtml.push('<tr><td style="padding:4px 14px 4px 0; color:var(--muted); white-space:nowrap;">' + escapeHtml(k) + '</td><td style="padding:4px 0;">' + escapeHtml(v) + '</td></tr>'); };
+  add('Account holder', (sum && sum.holder) || row.holder);
+  add('Reference on the transfer', (sum && sum.ref) || row.reference);
+  add('Recipient account type', (sum && sum.type) || row.type);
+  if (sum) sum.fields.forEach(f => add(f[0], f[1]));
+  add('Recipient address', sum && sum.address);
+  add('Amount', row.currency + ' ' + row.amount);
+  add('Sent by', ((sum && sum.by) || row.by || '').split('@')[0] + (sum && sum.at ? ' · ' + fmtDateTime(sum.at) : ''));
+  add('Wise transfer', row.transfer);
+  box.innerHTML = '<div class="field-label" style="margin:0 0 6px;">What was sent to Wise (read-only)</div>' +
+    '<table style="border-collapse:collapse; font-size:14px;">' + rowsHtml.join('') + '</table>' +
+    '<div class="field-hint" style="margin-top:8px;">' + (sum ? 'Account numbers are masked: the full bank details are used once and not kept. To pay again, the draft must first be cancelled in Wise and the payment record removed in Payment Review.' : 'Only the name, reference and amount are on record for this payment: the bank details are not kept.') + '</div>';
+  form.style.display = 'none'; box.style.display = 'block';
+}
+function wiseShowForm(){
+  const form = document.getElementById('wise-form'), box = document.getElementById('wise-sent');
+  if (form) form.style.display = ''; if (box) box.style.display = 'none';
 }
 function wiseRenderFields(){
   const box = document.getElementById('wise-fields'); if (!box) return;
@@ -3947,6 +3993,8 @@ async function wiseRefreshPanel(recordId){
   try {
     const rows = await wiseRows(record);
     if (!document.querySelector('#wise-fields .wise-field, #wise-fields #wise-othertype')) wiseRenderFields();
+    const live = rows.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status));
+    if (live) wiseShowSent(record, live); else wiseShowForm();
     if (!rows.length) { el.textContent = 'No Wise payment has been sent for this request yet.'; return null; }
     el.innerHTML = rows.map(r => '<div><b>' + escapeHtml(r.status || 'Queued') + '</b> – ' + escapeHtml(r.currency) + ' ' + escapeHtml(r.amount) + ' by ' + escapeHtml(r.by) +
       (r.transfer ? ' · Wise transfer ' + escapeHtml(r.transfer) : '') + (r.message ? '<div class="small">' + escapeHtml(r.message) + '</div>' : '') + '</div>').join('');
@@ -3982,7 +4030,9 @@ async function wiseSubmit(){
     put('Recipient Name', holder); put('Recipient Type', type); put('Bank Details', JSON.stringify(details)); put('Reference', ref);
     put('Requested By', currentAccount.username); put('Wise Status', 'Queued');
     await graphFetch('/sites/' + siteId + '/lists/' + lid + '/items', { method: 'POST', body: JSON.stringify({ fields: f }) });
-    await updateRequestItem(record.id, { historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) sent ' + record.currency + ' ' + amount + ' to Wise for payment.') });
+    const presetLabel = (WISE_PRESETS[document.getElementById('wise-type').value] || {}).label || type;
+    const summary = wiseSummaryFor(record, holder, presetLabel, ref, details, currentAccount.username, nowIso());
+    await updateRequestItem(record.id, { wiseSent: JSON.stringify(summary), historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) sent ' + record.currency + ' ' + amount + ' to Wise for payment.') });
     showToast('Sent to Wise – waiting for Power Automate…', 'success');
     document.querySelectorAll('#wise-fields input').forEach(x => { x.value = ''; });
     for (let i = 0; i < 24; i++) {   // poll up to ~2 minutes
