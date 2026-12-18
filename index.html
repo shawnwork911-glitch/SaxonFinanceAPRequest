@@ -764,6 +764,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   <button class="tab-btn" data-view="approvals" id="tab-approvals" style="display:none;" onclick="switchTab('approvals')"><span class="ico">&#10003;</span>Approvals <span class="count zero" id="count-approvals">0</span></button>
   <button class="tab-btn" data-view="finance" id="tab-finance" style="display:none;" onclick="switchTab('finance')"><span class="ico">&#36;</span>Finance Queue <span class="count zero" id="count-finance">0</span></button>
   <button class="tab-btn" data-view="payreview" id="tab-payreview" style="display:none;" onclick="switchTab('payreview')"><span class="ico">&#9741;</span>Payment Review <span class="count zero" id="count-payreview">0</span></button>
+  <button class="tab-btn" data-view="wiseappr" id="tab-wiseappr" style="display:none;" onclick="switchTab('wiseappr')"><span class="ico">&#9733;</span>Wise Approvals <span class="count zero" id="count-wiseappr">0</span></button>
   <button class="tab-btn" data-view="dealorders" id="tab-dealorders" style="display:none;" onclick="switchTab('dealorders')"><span class="ico">&#9881;</span>Deal Orders <span class="count zero" id="count-dealorders">0</span></button>
   <div class="grp">Insights</div>
   <button class="tab-btn" data-view="analytics" onclick="switchTab('analytics')"><span class="ico">&#9636;</span>Analytics</button>
@@ -1105,6 +1106,35 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
         <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Outcome</th><th>Verification</th><th>Decided</th><th>Payment ref.</th><th><label class="bc-tick" title="Tick / untick every eligible row currently shown"><input type="checkbox" id="bc-select-all" onchange="handleBCSelectAll(this)"> Recorded in BC</label></th></tr></thead>
         <tbody id="finance-history-body"></tbody>
       </table>
+    </div>
+  </div>
+
+  <!-- ============ WISE APPROVALS (Higher-level Approver only) ============ -->
+  <div class="view" id="view-wiseappr">
+    <div class="card">
+      <div class="toolbar-row">
+        <div>
+          <h2 style="margin:0;">Wise Payments Awaiting My Approval</h2>
+          <div class="muted small">Finance has drafted these payments. Check the recipient and amount, then approve to release the payment to Wise, or reject it with a reason. Nothing reaches Wise until you approve.</div>
+        </div>
+        <div class="filters"><button type="button" class="btn btn-ghost" onclick="waLoad(true)">Refresh</button></div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="data-table">
+          <thead><tr><th>Request</th><th>Vendor</th><th>Amount</th><th>Recipient &amp; bank details</th><th>Drafted by</th><th>Action</th></tr></thead>
+          <tbody id="wa-body"><tr class="empty-row"><td colspan="6">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+      <h2 style="margin:0 0 4px;">Recent Wise payments</h2>
+      <div class="muted small" style="margin-bottom:8px;">The latest 50 Wise payments and what happened to them. Read-only.</div>
+      <div style="overflow-x:auto;">
+        <table class="data-table">
+          <thead><tr><th>Request</th><th>Vendor</th><th>Amount</th><th>Status</th><th>Drafted by</th><th>Decision</th><th>Wise transfer</th><th>Last updated</th></tr></thead>
+          <tbody id="wa-history"><tr class="empty-row"><td colspan="8">Loading…</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -1629,29 +1659,34 @@ const SP_ROLES_LIST_NAME = "AP System Roles";            // second SharePoint li
    truth and these are ignored. Department keys here also define which
    departments the whole app offers. */
 const DEPARTMENTS = {
-  "Digital Growth & Branding":       { approverEmail: "marketing.approver@saxonrenewables.com" },
-  "Strategic Partnerships & Events": { approverEmail: "marketing.approver@saxonrenewables.com" },
-  "Operations": { approverEmail: "operations.approver@saxonrenewables.com" },
-  "HR Admin":   { approverEmail: "hr.approver@saxonrenewables.com" },
+  "Digital Growth & Branding":       { approverEmail: "" },
+  "Strategic Partnerships & Events": { approverEmail: "" },
+  "Operations": { approverEmail: "" },
+  "HR Admin":   { approverEmail: "" },
   "Carbon Credit": { approverEmail: "" } // set the real approver in the User Management tab
 };
 /* Company-wide higher-level approver. When the requester is themselves a department approver, the request is
    routed here instead of the department approver (see resolveApproverEmail()). Fallback only - the "Senior
    Approver" row in the AP System Roles list (User Management tab) overrides it. Blank = no escalation. */
 const SENIOR_APPROVER_EMAIL = "";
-const FINANCE_TEAM = [
-  "finance1@saxonrenewables.com",
-  "finance2@saxonrenewables.com"
-];
+const FINANCE_TEAM = [];   // no emails kept in this public file: Finance members come from the "AP System Roles" list
 
 /* Super Admin(s): anyone on this list can open the User Management tab —
    view, edit, and add department approvers and Finance team members.
    Keep this short — it's the one thing that still has to be hardcoded,
    since something has to decide who is trusted to grant that access to
    others. */
-const ADMIN_EMAILS = [
-  "shauyuan.tan@saxonrenewables.com"
+/* Stored as SHA-256 hashes of the lower-case email, so no address is readable in this public file.
+   To add an admin: hash their lower-case email (e.g. in a browser console:
+   crypto.subtle.digest('SHA-256', new TextEncoder().encode('name@company.com')) ) and add the hex string here. */
+const ADMIN_EMAIL_HASHES = [
+  "ee0a4563d411d6d633cef6a21e03c6b79ca48044462e6e4b69edf597a05e3641"
 ];
+let adminChecked = false;
+async function sha256Hex(text){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text || '').toLowerCase()));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 /* ======================================================================= */
 
@@ -1802,7 +1837,7 @@ function normalizeDept(d){
 }
 function isAdminUser(){
   const email = myEmail();
-  return ADMIN_EMAILS.some(e => e.toLowerCase() === email);
+  return adminChecked;
 }
 
 /* ---------------------------------------------------------------------
@@ -1923,6 +1958,7 @@ async function getRolesColumnMap(){
   return map;
 }
 async function loadRolesConfig(){
+  try { adminChecked = ADMIN_EMAIL_HASHES.indexOf(await sha256Hex(myEmail())) !== -1; } catch (e) { adminChecked = false; }
   deptApproverMap = {};
   financeMembers = [];
   requesterDeptMap = [];
@@ -3627,6 +3663,7 @@ async function wiseList(){
 /* What the Wise Status column means. Only these count as "Wise has the transfer"; Queued / Processing are still in flight;
    anything else (Failed, Not Processed, Rejected, Error, Cancelled, blank ...) means nothing reached Wise, so a retry is allowed. */
 function wiseIsSent(status){ return /^(transfer created|draft in wise|paid|check wise)/i.test(String(status || '').trim()); }
+function wiseIsAwaiting(status){ return /^awaiting approval/i.test(String(status || '').trim()); }
 function wiseIsInFlight(status){ return /^(queued|processing)/i.test(String(status || '').trim()); }
 /* Turns the raw Wise / Power Automate failure text (long JSON) into one short sentence the user can act on. */
 function wiseFriendlyError(raw){
@@ -3684,8 +3721,8 @@ function wisePanelHtml(record){
   if (!isFinanceUser()) return '';
   return '<hr class="section-divider"><div id="wise-panel">' +
     '<h3 style="margin:0 0 6px;">Pay via Wise</h3>' +
-    '<div class="field-hint" style="margin-bottom:10px;">Creates a Wise transfer of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> in Wise. It is created as a draft only: nothing is paid until the approver reviews and funds it in Wise. Bank details are used once and are not kept.</div>' +
-    '<div class="field-hint" style="margin-bottom:10px; padding:8px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn);"><b>Transfer created as a draft:</b> the approver must review and fund it in Wise. The payment is not made until it is funded. Payment Review shows its Wise status once it is.</div>' +
+    '<div class="field-hint" style="margin-bottom:10px;">Drafts a Wise payment of <b>' + escapeHtml(record.currency) + ' ' + escapeHtml(String(record.amount)) + '</b> to <b>' + escapeHtml(record.vendorName) + '</b> for approval. Nothing is sent to Wise until the Higher-level Approver approves it here. Bank details are used once and are not kept.</div>' +
+    '<div class="field-hint" style="margin-bottom:10px; padding:8px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn);"><b>Two-step payment:</b> Finance submits the draft, then the Higher-level Approver approves it in the Wise Approvals tab. Only after approval is it sent to Wise. Payment Review shows the Wise status once it is.</div>' +
     '<div id="wise-status" class="field-hint" style="margin-bottom:10px;">Checking for earlier Wise payments…</div>' +
     '<div id="wise-sent" style="display:none;"></div>' +
     '<div id="wise-form">' +
@@ -3711,7 +3748,7 @@ function wisePanelHtml(record){
       '<div class="field-row"><label class="field-label">Post code <span class="req">*</span></label><input class="text-field" id="wise-addr-post" autocomplete="off"></div>' +
       '<div class="field-row"><label class="field-label">State / province (required for US, CA, AU, BR)</label><input class="text-field" id="wise-addr-state" autocomplete="off"></div>' +
     '</div>' +
-    '<div class="btn-row"><button type="button" class="btn btn-gold" id="wise-send-btn" onclick="wiseSubmit()">Send to Wise</button></div>' +
+    '<div class="btn-row"><button type="button" class="btn btn-gold" id="wise-send-btn" onclick="wiseSubmit()">Submit for approval</button></div>' +
     '</div>' +
   '</div>';
 }
@@ -3812,7 +3849,7 @@ function wiseReadDetails(){
 }
 /* ---- Invoice reader for the Wise form: reads a supplier invoice (PDF or photo) in the browser and fills the form ----
    Nothing is uploaded anywhere: PDF text is read with pdf.js; scans and photos are read with Tesseract OCR, both running in this browser.
-   Whatever it finds is only a suggestion: Finance checks and edits every box before pressing Send to Wise. */
+   Whatever it finds is only a suggestion: Finance checks and edits every box before pressing Submit for approval. */
 const WISE_COUNTRY_CODES = { 'thailand':'TH','singapore':'SG','malaysia':'MY','indonesia':'ID','vietnam':'VN','viet nam':'VN','philippines':'PH','china':'CN','hong kong':'HK','india':'IN','japan':'JP','south korea':'KR','korea':'KR','taiwan':'TW','australia':'AU','new zealand':'NZ','united kingdom':'GB','uk':'GB','united states':'US','usa':'US','canada':'CA','germany':'DE','france':'FR','netherlands':'NL','spain':'ES','italy':'IT','switzerland':'CH','united arab emirates':'AE','uae':'AE','cambodia':'KH','laos':'LA','myanmar':'MM','brunei':'BN','sri lanka':'LK','bangladesh':'BD','pakistan':'PK' };
 const WISE_IBAN_LEN = { DE:22, GB:22, FR:27, NL:18, ES:24, IT:27, CH:21, BE:16, AT:20, IE:22, PT:25, LU:20, FI:18, DK:18, SE:24, NO:15, PL:28, CZ:24, HU:28, RO:24, BG:22, GR:27, LT:20, LV:21, EE:20, SK:24, SI:19, HR:21, CY:28, MT:31, AE:23 };
 const WISE_CC_VALUES = Object.values(WISE_COUNTRY_CODES);
@@ -4033,8 +4070,8 @@ async function wiseRefreshPanel(recordId){
   try {
     const rows = await wiseRows(record);
     if (!document.querySelector('#wise-fields .wise-field, #wise-fields #wise-othertype')) wiseRenderFields();
-    const live = rows.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status));
-    if (live) wiseShowSent(record, live); else wiseShowForm();
+    const live = rows.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status) || wiseIsAwaiting(r.status));
+    if (live) { wiseShowSent(record, live); if (wiseIsAwaiting(live.status)) wiseAwaitingNote(live); } else wiseShowForm();
     if (!rows.length) { el.textContent = 'No Wise payment has been sent for this request yet.'; return null; }
     el.innerHTML = rows.map(r => '<div><b>' + escapeHtml(r.status || 'Queued') + '</b> – ' + escapeHtml(r.currency) + ' ' + escapeHtml(r.amount) + ' by ' + escapeHtml(r.by) +
       (r.transfer ? ' · Wise transfer ' + escapeHtml(r.transfer) : '') + (r.message ? '<div class="small"' + (/^(cancel|failed|not processed|rejected|error)/i.test(r.status) ? ' style="color:var(--bad);"' : '') + ' title="' + escapeHtml(r.message).slice(0,1500) + '">' + escapeHtml(wiseFriendlyError(r.message)) + '</div>' : '') + '</div>').join('');
@@ -4055,32 +4092,26 @@ async function wiseSubmit(){
   const amount = Number(record.amount);
   if (!(amount > 0) || !record.currency) { showToast('This request has no valid amount / currency.', 'error'); return; }
   if (record.status !== STATUS.PROCESSED) { showToast('Only Processed requests can be paid through Wise (Payment Review tab).', 'error'); return; }
-  const sure = prompt('This will send ' + record.currency + ' ' + amount.toLocaleString() + ' to "' + holder + '" through Wise (it may be funded automatically, depending on the flow setting).\n\nType the currency and amount exactly as ' + record.currency + ' ' + amount + ' to confirm:');
-  if (sure === null) return;
-  if (sure.replace(/[\s,]/g, '').toUpperCase() !== (record.currency + amount).replace(/[\s,]/g, '').toUpperCase()) { showToast('That did not match, so nothing was sent.', 'error'); return; }
+  if (!seniorApprover.email) { showToast('No Higher-level Approver is set up, so this payment cannot be approved. Ask an admin to set one.', 'error'); return; }
+  if (!confirm('Submit ' + record.currency + ' ' + amount.toLocaleString() + ' to "' + holder + '" for approval by ' + seniorApprover.email + '?\n\nNothing is sent to Wise until they approve.')) return;
   try {
     setBusy(btn, true);
     const earlier = await wiseRows(record);
-    const live = earlier.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status));
+    const live = earlier.find(r => wiseIsSent(r.status) || wiseIsInFlight(r.status) || wiseIsAwaiting(r.status));
     if (live) { showToast('A Wise payment for this request already exists (' + (live.status || 'Queued') + '). Not sending another.', 'error'); setBusy(btn, false); wiseRefreshPanel(record.id); return; }
     const { lid, col } = await wiseList();
     const f = { Title: record.requestId };
     const put = (d, v) => { if (col[d]) f[col[d]] = v; };
     put('AP Item ID', String(record.id)); put('Vendor', record.vendorName || ''); put('Amount', String(amount)); put('Currency', record.currency);
     put('Recipient Name', holder); put('Recipient Type', type); put('Bank Details', JSON.stringify(details)); put('Reference', ref);
-    put('Requested By', currentAccount.username); put('Wise Status', 'Queued');
+    put('Requested By', currentAccount.username); put('Wise Status', 'Awaiting Approval'); put('Wise Message', 'Drafted by ' + currentAccount.username + ' on ' + new Date().toLocaleString('en-SG') + '. Waiting for the Higher-level Approver.');
     await graphFetch('/sites/' + siteId + '/lists/' + lid + '/items', { method: 'POST', body: JSON.stringify({ fields: f }) });
     const presetLabel = (WISE_PRESETS[document.getElementById('wise-type').value] || {}).label || type;
     const summary = wiseSummaryFor(record, holder, presetLabel, ref, details, currentAccount.username, nowIso());
-    await updateRequestItem(record.id, { wiseSent: JSON.stringify(summary), historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) sent ' + record.currency + ' ' + amount + ' to Wise for payment.') });
-    showToast('Sent to Wise – waiting for Power Automate…', 'success');
+    await updateRequestItem(record.id, { wiseSent: JSON.stringify(summary), historyLog: appendHistory(record.historyLog, currentAccount.username + ' (Finance) submitted a ' + record.currency + ' ' + amount + ' Wise payment for approval by ' + seniorApprover.email + '.') });
+    showToast('Submitted for approval. It goes to Wise once ' + seniorApprover.email + ' approves.', 'success');
     document.querySelectorAll('#wise-fields input').forEach(x => { x.value = ''; });
-    for (let i = 0; i < 24; i++) {   // poll up to ~2 minutes
-      await new Promise(r => setTimeout(r, 5000));
-      if (!document.getElementById('wise-status')) return;   // modal closed
-      const row = await wiseRefreshPanel(record.id);
-      if (row && row.status && !wiseIsInFlight(row.status)) break;
-    }
+    await wiseRefreshPanel(record.id);
   } catch (e) { showToast('Could not send to Wise: ' + e.message, 'error'); }
   finally { try { setBusy(btn, false); } catch (e) {} }
 }
@@ -4123,6 +4154,10 @@ function prWiseBadge(r){
   if (/^paid/i.test(s)) { cls = 'status-pill verify-ok'; txt = 'Funded in Wise – paid'; }
   else if (/^(cancel|failed|not processed)/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = s + ' – not paid' + (w.message ? ': ' + wiseFriendlyError(w.message) : ''); }
   else if (/^check wise/i.test(s)) txt = 'Sent to Wise – check its status in Wise';
+  else if (wiseIsAwaiting(s)) txt = 'Waiting for Higher-level Approver';
+  else if (/^queued|^processing/i.test(s)) txt = 'Approved – sending to Wise…';
+  else if (/^rejected by approver/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = 'Rejected by approver – not paid' + (w.message ? ': ' + w.message.replace(/^.*?:\s*/, '') : ''); }
+  else if (/^withdrawn/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = 'Withdrawn – not paid'; }
   return '<div style="margin-top:4px;"><span class="' + cls + '">' + escapeHtml(txt) + '</span></div>';
 }
 let prRecording = {};   // request id -> true while a record is being written (stops double records)
@@ -4229,6 +4264,113 @@ async function prUndo(id){
     showToast('Payment record removed.', 'success');
   } catch (e) { showToast('Could not update: ' + e.message, 'error'); }
 }
+
+/* =======================================================================
+   WISE APPROVALS (Higher-level Approver)
+   Finance saves the payment on the Wise Payments list with status "Awaiting Approval". The Power Automate flow only acts on
+   "Queued", so nothing reaches Wise until the Higher-level Approver approves here (status -> Queued). Rejecting sets
+   "Rejected by Approver" (Finance can then draft it again). Finance can withdraw a draft that is still waiting.
+   ======================================================================= */
+let WA = { rows: [], all: [], at: 0 };
+function waCanApprove(){ return isSeniorApprover(); }
+async function waFetchRows(){ return (await waFetchAll()).filter(r => wiseIsAwaiting(r.status)).sort((a, b) => Number(a.id) - Number(b.id)); }
+async function waFetchAll(){
+  const { lid, col } = await wiseList();
+  const items = [];
+  let url = '/sites/' + siteId + '/lists/' + lid + '/items?$expand=fields&$top=500';
+  while (url) { const d = await graphFetch(url); items.push(...d.value); url = d['@odata.nextLink']; }
+  const g = (i, d) => { const v = i.fields[col[d]]; return v == null ? '' : String(v).trim(); };
+  return items.map(i => ({ id: i.id, requestId: i.fields.Title, status: g(i, 'Wise Status'), vendor: g(i, 'Vendor'), amount: g(i, 'Amount'), currency: g(i, 'Currency'),
+      holder: g(i, 'Recipient Name'), type: g(i, 'Recipient Type'), reference: g(i, 'Reference'), by: g(i, 'Requested By'), bank: g(i, 'Bank Details'), created: i.createdDateTime,
+      transfer: g(i, 'Wise Transfer ID'), message: g(i, 'Wise Message'), modified: i.lastModifiedDateTime || i.createdDateTime }));
+}
+async function waLoad(force){
+  if (!waCanApprove()) return;
+  if (!force && WA.at && Date.now() - WA.at < 30000) { waRender(); return; }
+  try { WA.all = await waFetchAll(); WA.rows = WA.all.filter(r => wiseIsAwaiting(r.status)).sort((a, b) => Number(a.id) - Number(b.id)); WA.at = Date.now(); }
+  catch (e) { const b = document.getElementById('wa-body'); if (b) b.innerHTML = '<tr class="empty-row"><td colspan="6" style="color:var(--bad);">' + escapeHtml(e.message) + '</td></tr>'; return; }
+  waRender();
+  if (force) showToast('Wise approvals refreshed.', 'success');
+}
+function waHistoryRender(){
+  const body = document.getElementById('wa-history'); if (!body) return;
+  const pill = st => /^(paid|transfer created)/i.test(st) ? 'status-pill verify-ok' : /^(failed|rejected|blocked|withdrawn|cancel|not processed)/i.test(st) ? 'status-pill status-rejected-finance' : 'status-pill status-pending-finance';
+  const rows = (WA.all || []).slice().sort((a, b) => String(b.modified).localeCompare(String(a.modified))).slice(0, 50);
+  body.innerHTML = rows.length ? rows.map(r => {
+    const m = r.message || '';
+    const ap = m.match(/(Approved|Rejected|Withdrawn) by (\S+)/i);
+    const decision = ap ? ap[1] + ' by ' + ap[2].replace(/@.*$/, '') : (wiseIsAwaiting(r.status) ? 'Waiting' : '');
+    const note = /^(failed|blocked|rejected)/i.test(r.status) || /NOT funded/i.test(m) ? wiseFriendlyError(m.replace(/^.*?(?=Wise said:|Blocked:|Rejected by)/i, '')) : '';
+    return '<tr style="cursor:default;"><td>' + escapeHtml(r.requestId) + '</td><td>' + escapeHtml(r.vendor) + '</td><td>' + escapeHtml(r.currency + ' ' + Number(r.amount).toLocaleString()) + '</td>' +
+      '<td><span class="' + pill(r.status) + '">' + escapeHtml(r.status || 'Queued') + '</span>' + (note ? '<div class="muted small" title="' + escapeHtml(m).slice(0, 1500) + '">' + escapeHtml(note.slice(0, 220)) + '</div>' : '') + '</td>' +
+      '<td>' + escapeHtml((r.by || '').split('@')[0]) + '</td><td>' + escapeHtml(decision) + '</td><td>' + escapeHtml(r.transfer || '') + '</td><td>' + fmtDateTime(r.modified) + '</td></tr>';
+  }).join('') : '<tr class="empty-row"><td colspan="8">No Wise payments yet.</td></tr>';
+}
+function waRender(){
+  waHistoryRender();
+  const badge = document.getElementById('count-wiseappr');
+  if (badge) { badge.textContent = WA.rows.length; badge.classList.toggle('zero', WA.rows.length === 0); }
+  const body = document.getElementById('wa-body'); if (!body) return;
+  body.innerHTML = WA.rows.length ? WA.rows.map(r => {
+    let details = {}; try { details = JSON.parse(r.bank || '{}'); } catch (e) {}
+    const sum = wiseSummaryFor({}, r.holder, r.type, r.reference, details, r.by, r.created);
+    const lines = [['Account holder', r.holder], ['Reference', r.reference], ['Account type', r.type]].concat(sum.fields).concat(sum.address ? [['Address', sum.address]] : []);
+    const own = (r.by || '').toLowerCase() === myEmail();
+    return '<tr style="cursor:default;"><td>' + escapeHtml(r.requestId) + '<div class="muted small">' + fmtDateTime(r.created) + '</div></td>' +
+      '<td>' + escapeHtml(r.vendor) + '</td><td><b>' + escapeHtml(r.currency + ' ' + Number(r.amount).toLocaleString()) + '</b></td>' +
+      '<td><table style="border-collapse:collapse; font-size:13px;">' + lines.filter(l => l[1]).map(l => '<tr><td style="padding:1px 12px 1px 0; color:var(--muted); white-space:nowrap;">' + escapeHtml(l[0]) + '</td><td>' + escapeHtml(l[1]) + '</td></tr>').join('') + '</table></td>' +
+      '<td>' + escapeHtml((r.by || '').split('@')[0]) + '</td><td>' +
+      (own ? '<div class="muted small">You drafted this one, so someone else must approve it.</div>' :
+        '<div style="display:flex; gap:6px; flex-wrap:wrap;"><button type="button" class="btn btn-gold" onclick="waDecide(\'' + r.id + '\',\'approve\',this)">Approve &amp; send</button>' +
+        '<button type="button" class="btn btn-ghost" onclick="waDecide(\'' + r.id + '\',\'reject\',this)">Reject</button></div>') + '</td></tr>';
+  }).join('') : '<tr class="empty-row"><td colspan="6">No Wise payments are waiting for approval.</td></tr>';
+}
+async function waSetStatus(itemId, status, message){
+  const { col } = await wiseList();
+  const f = {}; f[col['Wise Status']] = status; f[col['Wise Message']] = message;
+  await graphFetch('/sites/' + siteId + '/lists/' + WISE.lid + '/items/' + itemId + '/fields', { method: 'PATCH', body: JSON.stringify(f) });
+}
+async function waDecide(itemId, decision, btn){
+  if (!waCanApprove()) { showToast('Only the Higher-level Approver can approve Wise payments.', 'error'); return; }
+  const row = WA.rows.find(r => r.id === itemId); if (!row) return;
+  if ((row.by || '').toLowerCase() === myEmail()) { showToast('You drafted this payment, so someone else must approve it.', 'error'); return; }
+  let reason = '';
+  if (decision === 'reject') {
+    reason = (prompt('Why are you rejecting this payment? Finance will see this.') || '').trim();
+    if (!reason) { showToast('A reason is needed to reject.', 'error'); return; }
+  } else if (!confirm('Approve and send ' + row.currency + ' ' + Number(row.amount).toLocaleString() + ' to "' + row.holder + '" through Wise?\n\nThis releases the payment to Wise.')) return;
+  try {
+    setBusy(btn, true);
+    const fresh = (await waFetchRows()).find(r => r.id === itemId);   // someone may have withdrawn or decided it already
+    if (!fresh) { showToast('This payment is no longer waiting for approval.', 'error'); await waLoad(true); return; }
+    const who = currentAccount.username, when = new Date().toLocaleString('en-SG');
+    if (decision === 'approve') await waSetStatus(itemId, 'Queued', 'Approved by ' + who + ' on ' + when + '. Sent to Wise.');
+    else await waSetStatus(itemId, 'Rejected by Approver', 'Rejected by ' + who + ' on ' + when + ': ' + reason);
+    const rec = allItemsCache.find(x => x.requestId === row.requestId);
+    if (rec) { try { await updateRequestItem(rec.id, { historyLog: appendHistory(rec.historyLog, who + ' (Higher-level Approver) ' + (decision === 'approve' ? 'approved the ' + row.currency + ' ' + row.amount + ' Wise payment.' : 'rejected the Wise payment: ' + reason)) }); } catch (e) {} }
+    showToast(decision === 'approve' ? 'Approved. The payment is now going to Wise.' : 'Rejected. Finance can see your reason.', 'success');
+    WA.at = 0; await waLoad(true);
+  } catch (e) { showToast('Could not save your decision: ' + e.message, 'error'); }
+  finally { try { setBusy(btn, false); } catch (e) {} }
+}
+/* Shown in the Pay via Wise panel while a draft is waiting: lets Finance withdraw it. */
+function wiseAwaitingNote(row){
+  const box = document.getElementById('wise-sent'); if (!box) return;
+  box.insertAdjacentHTML('afterbegin', '<div class="field-hint" style="margin-bottom:10px; padding:8px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn);"><b>Waiting for approval</b> from ' + escapeHtml(seniorApprover.email || 'the Higher-level Approver') + '. Nothing has been sent to Wise yet. ' +
+    '<button type="button" class="btn btn-ghost" style="margin-left:8px;" onclick="wiseWithdraw(\'' + row.id + '\')">Withdraw</button></div>');
+}
+async function wiseWithdraw(itemId){
+  if (!isFinanceUser()) return;
+  if (!confirm('Withdraw this draft so it can be edited and submitted again?')) return;
+  try {
+    const fresh = (await wiseRows(modalContext.record)).find(r => r.id === itemId);
+    if (!fresh || !wiseIsAwaiting(fresh.status)) { showToast('It was already approved or decided, so it cannot be withdrawn.', 'error'); wiseRefreshPanel(modalContext.record.id); return; }
+    await waSetStatus(itemId, 'Withdrawn', 'Withdrawn by ' + currentAccount.username + ' on ' + new Date().toLocaleString('en-SG'));
+    showToast('Draft withdrawn.', 'success');
+    wiseRefreshPanel(modalContext.record.id);
+  } catch (e) { showToast('Could not withdraw: ' + e.message, 'error'); }
+}
+
 /* Wise pop-up: the Pay via Wise form (wisePanelHtml) shown in the shared modal. */
 function openWisePayment(id){
   const record = findRecord(id);
@@ -4265,6 +4407,7 @@ function switchTab(view){
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   if (view === 'dealorders') dloShow();
   if (view === 'payreview') renderPaymentReview();
+  if (view === 'wiseappr') waLoad(false);
   if (view === 'ar') arShow();
 }
 function setupRoleUI(){
@@ -4280,6 +4423,8 @@ function setupRoleUI(){
   document.getElementById('tab-approvals').style.display = (depts.length || isSeniorApprover()) ? '' : 'none';
   document.getElementById('tab-finance').style.display = isFinanceUser() ? '' : 'none';
   document.getElementById('tab-payreview').style.display = isFinanceUser() ? '' : 'none';
+  document.getElementById('tab-wiseappr').style.display = isSeniorApprover() ? '' : 'none';
+  if (isSeniorApprover()) waLoad(false);
   document.getElementById('tab-dealorders').style.display = (isFinanceUser() || isAdminUser()) ? '' : 'none';
   document.getElementById('tab-admin').style.display = isAdminUser() ? '' : 'none';
 }
