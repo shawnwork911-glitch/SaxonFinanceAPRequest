@@ -3602,11 +3602,12 @@ const WISE_CONFIG = { listName: 'Wise Payments' };
    if a field is missing or wrong, Wise's message appears in the Wise Message column. */
 const WISE_PRESETS = {
   swift:     { label: 'SWIFT / BIC + account number (e.g. MYR, SGD)', type: 'swift_code', fields: [{ k: 'swiftCode', label: 'SWIFT / BIC code' }, { k: 'accountNumber', label: 'Account number' }] },
+  aba:       { label: 'US bank: ACH / Wire (routing number + account number)', type: 'aba', fields: [{ k: 'abartn', label: 'ABA routing number (9 digits)' }, { k: 'accountNumber', label: 'Account number' }, { k: 'accountType', label: 'Account type', options: ['CHECKING', 'SAVINGS'] }] },
   iban:      { label: 'IBAN (Europe)', type: 'iban', fields: [{ k: 'IBAN', label: 'IBAN' }] },
   sort_code: { label: 'UK sort code + account number', type: 'sort_code', fields: [{ k: 'sortCode', label: 'Sort code' }, { k: 'accountNumber', label: 'Account number' }] },
   other:     { label: 'Other (enter the field names Wise asks for)', type: '', fields: [] }
 };
-const wisePresetFor = cur => cur === 'GBP' ? 'sort_code' : cur === 'EUR' ? 'iban' : 'swift';
+const wisePresetFor = cur => cur === 'GBP' ? 'sort_code' : cur === 'EUR' ? 'iban' : cur === 'USD' ? 'aba' : 'swift';
 let WISE = { lid: null, col: null };
 async function wiseList(){
   if (WISE.lid) return WISE;
@@ -3627,6 +3628,36 @@ async function wiseList(){
    anything else (Failed, Not Processed, Rejected, Error, Cancelled, blank ...) means nothing reached Wise, so a retry is allowed. */
 function wiseIsSent(status){ return /^(transfer created|draft in wise|paid|check wise)/i.test(String(status || '').trim()); }
 function wiseIsInFlight(status){ return /^(queued|processing)/i.test(String(status || '').trim()); }
+/* Turns the raw Wise / Power Automate failure text (long JSON) into one short sentence the user can act on. */
+function wiseFriendlyError(raw){
+  const t = String(raw || '').trim();
+  if (!t) return '';
+  const FIELD = { 'address.country':'Country', 'address.city':'City', 'address.postCode':'Post code', 'address.firstLine':'Address line 1', 'accountHolderName':'Account holder name',
+    'details.swiftCode':'SWIFT code', 'swiftCode':'SWIFT code', 'address.state':'State', 'details.accountNumber':'Account number', 'details.iban':'IBAN', 'details.IBAN':'IBAN', 'details.sortCode':'Sort code', 'details.abartn':'ABA routing number', 'details.bsbCode':'BSB code' };
+  const nice = p => FIELD[p] || FIELD[String(p).replace(/^.*?(details\..*)$/, '$1')] || p;
+  // Wise validation errors: "message":"...","path":"address.country"
+  const errs = [];
+  const re = /"code"\s*:\s*"([^"]*)"\s*,\s*"message"\s*:\s*"([^"]*)"\s*,\s*"path"\s*:\s*"([^"]*)"/g; let m;
+  while ((m = re.exec(t))) errs.push({ code: m[1], msg: m[2], path: m[3] });
+  if (errs.length) {
+    return 'Wise rejected the recipient details: ' + errs.map(e => {
+      if (e.path === 'address.country') return 'Country must be a valid 2-letter country code (e.g. CA, SG, TH). Check the Country box';
+      if (e.path === 'address.state') return 'State / province is required for this country. Fill in the State box';
+      if (/swiftCode/.test(e.path) && /United States|inside the US/i.test(e.msg)) return 'Wise cannot send USD by SWIFT to a US bank. Use "US bank: ACH / Wire" with the 9-digit ABA routing number instead';
+      if (/NOT_VALID|INVALID/i.test(e.code)) return nice(e.path) + ': ' + e.msg.replace(/\.$/, '');
+      if (/NOT_BLANK|REQUIRED|NOT_NULL/i.test(e.code)) return nice(e.path) + ' is missing';
+      return nice(e.path) + ': ' + e.msg.replace(/\.$/, '');
+    }).join('; ') + '. Fix it and send again.';
+  }
+  const st = t.match(/"statusCode"\s*:\s*(\d{3})/);
+  const code = st ? Number(st[1]) : 0;
+  if (code === 401 || code === 403) return 'Wise did not accept our access (code ' + code + '). Ask IT to check the Wise connection.';
+  if (code === 422) return 'Wise rejected the recipient details. Check the account and address boxes and send again.';
+  if (code === 429) return 'Wise is busy. Wait a minute and send again.';
+  if (code >= 500) return 'Wise had a problem on its side (code ' + code + '). Wait a few minutes and send again.';
+  if (t.length > 160 || /^\s*[\[{]/.test(t)) return 'The payment did not go through (' + (code ? 'code ' + code : 'see the flow run history') + '). Check the recipient details and send again, or ask IT.';
+  return t;
+}
 async function wiseRows(record){
   const { lid, col } = await wiseList();
   const items = [];
@@ -3678,7 +3709,7 @@ function wisePanelHtml(record){
     '<div class="field-row"><label class="field-label">Address line 1 (street) <span class="req">*</span></label><input class="text-field" id="wise-addr-line1" autocomplete="off"></div>' +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Post code <span class="req">*</span></label><input class="text-field" id="wise-addr-post" autocomplete="off"></div>' +
-      '<div class="field-row"><label class="field-label">State / province (if any)</label><input class="text-field" id="wise-addr-state" autocomplete="off"></div>' +
+      '<div class="field-row"><label class="field-label">State / province (required for US, CA, AU, BR)</label><input class="text-field" id="wise-addr-state" autocomplete="off"></div>' +
     '</div>' +
     '<div class="btn-row"><button type="button" class="btn btn-gold" id="wise-send-btn" onclick="wiseSubmit()">Send to Wise</button></div>' +
     '</div>' +
@@ -3691,7 +3722,7 @@ function wiseMask(k, v){
   if (/account/i.test(k)) return v.length > 4 ? '•••• ' + v.slice(-4) : v;
   return v;
 }
-const WISE_FIELD_LABELS = { swiftCode: 'SWIFT / BIC', accountNumber: 'Account number', IBAN: 'IBAN', iban: 'IBAN', sortCode: 'Sort code', bsbCode: 'BSB', ifscCode: 'IFSC', abartn: 'ABA routing number', routingNumber: 'Routing number', legalType: 'Account holder is a' };
+const WISE_FIELD_LABELS = { swiftCode: 'SWIFT / BIC', accountNumber: 'Account number', accountType: 'Account type', IBAN: 'IBAN', iban: 'IBAN', sortCode: 'Sort code', bsbCode: 'BSB', ifscCode: 'IFSC', abartn: 'ABA routing number', routingNumber: 'Routing number', legalType: 'Account holder is a' };
 function wiseSummaryFor(record, holder, type, ref, details, by, at){
   const sum = { holder, ref, type, by, at, fields: [], address: '' };
   Object.keys(details || {}).forEach(k => {
@@ -3729,7 +3760,7 @@ function wiseRenderFields(){
   const box = document.getElementById('wise-fields'); if (!box) return;
   const pre = WISE_PRESETS[document.getElementById('wise-type').value];
   if (pre.fields.length) {
-    box.innerHTML = '<div class="grid-2">' + pre.fields.map(f => '<div class="field-row"><label class="field-label">' + escapeHtml(f.label) + ' <span class="req">*</span></label><input class="text-field wise-field" data-k="' + escapeHtml(f.k) + '" autocomplete="off"></div>').join('') + '</div>';
+    box.innerHTML = '<div class="grid-2">' + pre.fields.map(f => '<div class="field-row"><label class="field-label">' + escapeHtml(f.label) + ' <span class="req">*</span></label>' + (f.options ? '<select class="text-field wise-field" data-k="' + escapeHtml(f.k) + '">' + f.options.map(o => '<option value="' + o + '">' + o.charAt(0) + o.slice(1).toLowerCase() + '</option>').join('') + '</select>' : '<input class="text-field wise-field" data-k="' + escapeHtml(f.k) + '" autocomplete="off">') + '</div>').join('') + '</div>';
   } else {
     box.innerHTML = '<div class="field-row"><label class="field-label">Wise recipient type <span class="req">*</span></label><input class="text-field" id="wise-othertype" placeholder="exactly as Wise names it, e.g. aba" autocomplete="off"></div>' +
       '<div id="wise-otherrows"></div><div class="btn-row" style="justify-content:flex-start;margin-top:6px;"><button type="button" class="btn btn-ghost" onclick="wiseAddRow()">+ Add field</button></div>';
@@ -3767,8 +3798,12 @@ function wiseReadDetails(){
   }
   const val = id => ((document.getElementById(id) || {}).value || '').trim();
   const country = val('wise-addr-country').toUpperCase();
-  if (!/^[A-Z]{2}$/.test(country)) { showToast('Please enter the recipient country as a 2-letter code (e.g. TH).', 'error'); return null; }
+  if (!/^[A-Z]{2}$/.test(country) || !WISE_ISO2.has(country)) { showToast('"' + country + '" is not a valid ISO country code. Use the country, not a state/province (e.g. CA for Canada, TH, SG).', 'error'); return null; }
+  const rec = (modalContext && modalContext.record) || {};
+  if (type === 'swift_code' && rec.currency === 'USD' && (country === 'US' || /^[A-Z]{4}US/.test(details.swiftCode || ''))) { showToast('Wise cannot send USD by SWIFT to a US bank. Change the account type to "US bank: ACH / Wire" and enter the 9-digit ABA routing number.', 'error'); return null; }
+  if (type === 'aba' && !/^\d{9}$/.test(details.abartn || '')) { showToast('The ABA routing number must be exactly 9 digits.', 'error'); return null; }
   if (!val('wise-addr-city')) { showToast('Please enter the recipient city.', 'error'); return null; }
+  if (['US', 'CA', 'AU', 'BR'].indexOf(country) !== -1 && !val('wise-addr-state')) { showToast('Please enter the recipient state / province (required for ' + country + ', e.g. ' + (country === 'US' ? 'CA, NY, TX' : country === 'CA' ? 'AB, ON, BC' : 'the state code') + ').', 'error'); return null; }
   if (!val('wise-addr-line1')) { showToast('Please enter the recipient address line 1.', 'error'); return null; }
   if (!val('wise-addr-post')) { showToast('Please enter the recipient post code.', 'error'); return null; }
   details.address = { country, city: val('wise-addr-city'), firstLine: val('wise-addr-line1'), postCode: val('wise-addr-post') };
@@ -3781,6 +3816,7 @@ function wiseReadDetails(){
 const WISE_COUNTRY_CODES = { 'thailand':'TH','singapore':'SG','malaysia':'MY','indonesia':'ID','vietnam':'VN','viet nam':'VN','philippines':'PH','china':'CN','hong kong':'HK','india':'IN','japan':'JP','south korea':'KR','korea':'KR','taiwan':'TW','australia':'AU','new zealand':'NZ','united kingdom':'GB','uk':'GB','united states':'US','usa':'US','canada':'CA','germany':'DE','france':'FR','netherlands':'NL','spain':'ES','italy':'IT','switzerland':'CH','united arab emirates':'AE','uae':'AE','cambodia':'KH','laos':'LA','myanmar':'MM','brunei':'BN','sri lanka':'LK','bangladesh':'BD','pakistan':'PK' };
 const WISE_IBAN_LEN = { DE:22, GB:22, FR:27, NL:18, ES:24, IT:27, CH:21, BE:16, AT:20, IE:22, PT:25, LU:20, FI:18, DK:18, SE:24, NO:15, PL:28, CZ:24, HU:28, RO:24, BG:22, GR:27, LT:20, LV:21, EE:20, SK:24, SI:19, HR:21, CY:28, MT:31, AE:23 };
 const WISE_CC_VALUES = Object.values(WISE_COUNTRY_CODES);
+const WISE_ISO2 = new Set('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' '));  // every valid ISO 3166-1 alpha-2 code; Wise rejects anything else (e.g. AB = Alberta, a province)
 function wiseCountryIn(text){
   const t = ' ' + String(text || '').toLowerCase().replace(/[^a-z ]+/g, ' ') + ' ';
   let best = '';
@@ -3945,16 +3981,20 @@ function wiseApplyParsed(f){
   const put = (el, v, label) => { if (el && v) { el.value = v; mark(el); filled.push(label); } else missing.push(label); };
   put(document.getElementById('wise-holder'), f.holder, 'Account holder');
   const sel = document.getElementById('wise-type');
-  const want = (f.iban && !f.swift) ? 'iban' : (f.swift ? 'swift' : '');
+  const curr = (modalContext && modalContext.record && modalContext.record.currency) || '';
+  const usBank = curr === 'USD' && ((f.swift && f.swift.slice(4, 6) === 'US') || (f.address && f.address.country === 'US'));
+  const want = usBank ? 'aba' : (f.iban && !f.swift) ? 'iban' : (f.swift ? 'swift' : '');
   if (want && sel.value !== want) { sel.value = want; wiseRenderFields(); }
   const field = k => document.querySelector('#wise-fields .wise-field[data-k="' + k + '"]');
   if (sel.value === 'iban') put(field('IBAN'), f.iban, 'IBAN');
+  else if (sel.value === 'aba') { put(field('accountNumber'), f.account, 'Account number'); missing.push('ABA routing number (type it in: US banks use this, not SWIFT)'); }
   else if (sel.value === 'swift') { put(field('swiftCode'), f.swift, 'SWIFT / BIC'); put(field('accountNumber'), f.account, 'Account number'); }
   const a = f.address || {};
-  put(document.getElementById('wise-addr-country'), a.country, 'Country');
+  put(document.getElementById('wise-addr-country'), (a.country && WISE_ISO2.has(String(a.country).toUpperCase())) ? a.country : '', 'Country');
   put(document.getElementById('wise-addr-city'), a.city, 'City');
   put(document.getElementById('wise-addr-line1'), a.firstLine, 'Address line 1');
   put(document.getElementById('wise-addr-post'), a.postCode, 'Post code');
+  if (a.state) put(document.getElementById('wise-addr-state'), a.state, 'State');
   return { filled, missing };
 }
 async function wiseScanBlob(blob, name){
@@ -3997,7 +4037,7 @@ async function wiseRefreshPanel(recordId){
     if (live) wiseShowSent(record, live); else wiseShowForm();
     if (!rows.length) { el.textContent = 'No Wise payment has been sent for this request yet.'; return null; }
     el.innerHTML = rows.map(r => '<div><b>' + escapeHtml(r.status || 'Queued') + '</b> – ' + escapeHtml(r.currency) + ' ' + escapeHtml(r.amount) + ' by ' + escapeHtml(r.by) +
-      (r.transfer ? ' · Wise transfer ' + escapeHtml(r.transfer) : '') + (r.message ? '<div class="small">' + escapeHtml(r.message) + '</div>' : '') + '</div>').join('');
+      (r.transfer ? ' · Wise transfer ' + escapeHtml(r.transfer) : '') + (r.message ? '<div class="small"' + (/^(cancel|failed|not processed|rejected|error)/i.test(r.status) ? ' style="color:var(--bad);"' : '') + ' title="' + escapeHtml(r.message).slice(0,1500) + '">' + escapeHtml(wiseFriendlyError(r.message)) + '</div>' : '') + '</div>').join('');
     wiseMaybeRecord(record, rows[0]);   // records the payment in Payment Review once Wise has accepted it
     return rows[0];
   } catch (e) { el.innerHTML = '<span style="color:var(--bad);">' + escapeHtml(e.message) + '</span>'; return null; }
@@ -4081,7 +4121,7 @@ function prWiseBadge(r){
   const s = (w.status || '').trim();
   let cls = 'status-pill status-pending-finance', txt = 'Draft in Wise – waiting to be funded';
   if (/^paid/i.test(s)) { cls = 'status-pill verify-ok'; txt = 'Funded in Wise – paid'; }
-  else if (/^(cancel|failed|not processed)/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = s + ' – not paid'; }
+  else if (/^(cancel|failed|not processed)/i.test(s)) { cls = 'status-pill status-rejected-finance'; txt = s + ' – not paid' + (w.message ? ': ' + wiseFriendlyError(w.message) : ''); }
   else if (/^check wise/i.test(s)) txt = 'Sent to Wise – check its status in Wise';
   return '<div style="margin-top:4px;"><span class="' + cls + '">' + escapeHtml(txt) + '</span></div>';
 }
