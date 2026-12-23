@@ -292,6 +292,7 @@
   .status-pending-finance { background: var(--accent-light); color: var(--accent); }
   .status-pending-info { background: var(--info-bg); color: var(--info); }
   .status-processed { background: var(--good-bg); color: var(--good); }
+  #finance-history-table th, #finance-history-table td { padding-left: 8px; padding-right: 8px; }
   .bc-tick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
   .bc-tick input { width: 17px; height: 17px; cursor: pointer; accent-color: var(--good); }
   .verify-none { background: var(--line); color: var(--sub); }
@@ -1113,10 +1114,12 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
         </div>
       </div>
       <div class="muted small" id="finance-hist-summary" style="margin:-4px 0 8px;"></div>
-      <table class="data-table">
-        <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Outcome</th><th>Verification</th><th>Decided</th><th>Payment ref.</th><th><label class="bc-tick" title="Tick / untick every eligible row currently shown"><input type="checkbox" id="bc-select-all" onchange="handleBCSelectAll(this)"> Recorded in BC</label></th></tr></thead>
+      <div style="overflow-x:auto;">
+      <table class="data-table" id="finance-history-table">
+        <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Outcome / Verification</th><th>Decided</th><th>Payment ref.</th><th><label class="bc-tick" title="Tick / untick every eligible row currently shown"><input type="checkbox" id="bc-select-all" onchange="handleBCSelectAll(this)"> Recorded in BC</label></th></tr></thead>
         <tbody id="finance-history-body"></tbody>
       </table>
+      </div>
     </div>
     </div>
   </div>
@@ -4639,8 +4642,8 @@ function renderFinanceTable(){
   document.getElementById('finance-history-body').innerHTML = shownHistory.length ? shownHistory.map(r =>
     '<tr' + urgentRowAttr(r) + ' onclick="openDetail(\'' + r.id + '\',\'mine\')"><td>' + escapeHtml(r.invoiceNumber || '—') + urgentTag(r) + '</td><td>' + escapeHtml(r.department) +
     '</td><td>' + escapeHtml(r.vendorName) + '</td><td>' + fmtAmount(r.amount, r.currency) + '</td><td>' + statusPill(r.status) +
-    '</td><td>' + verifyCell(r) + '</td><td>' + fmtDateTime(r.financeDecisionDate) + '</td><td>' + paymentRefCellHtml(r.paymentReference) + '</td><td>' + bcCheckboxHtml(r) + '</td></tr>'
-  ).join('') : '<tr class="empty-row"><td colspan="9">' + (histEntity || histFrom || histTo ? 'No history matches these filters.' : 'No history yet.') + '</td></tr>';
+    '<div style="margin-top:6px;">' + verifyCell(r) + '</div></td><td>' + fmtDateTime(r.financeDecisionDate) + '</td><td>' + paymentRefCellHtml(r.paymentReference) + '</td><td>' + bcCheckboxHtml(r) + '</td></tr>'
+  ).join('') : '<tr class="empty-row"><td colspan="8">' + (histEntity || histFrom || histTo ? 'No history matches these filters.' : 'No history yet.') + '</td></tr>';
 }
 
 function switchFinanceSubtab(name){
