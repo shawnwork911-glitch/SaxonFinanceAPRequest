@@ -1044,9 +1044,11 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   </div>
 
   <div class="view" id="view-finance">
-    <div class="card">
-      <div class="toolbar-row">
-        <h2 style="margin:0;">Awaiting Finance Review</h2>
+    <div class="subtab-bar">
+      <div class="subtabs" role="tablist">
+        <button type="button" class="subtab-btn active" role="tab" aria-selected="true" data-subview="pending" onclick="switchFinanceSubtab('pending')">Awaiting Finance Review</button>
+        <button type="button" class="subtab-btn" role="tab" aria-selected="false" data-subview="history" onclick="switchFinanceSubtab('history')">Finance History</button>
+      </div>
         <div class="filters">
           <input type="search" class="kw-search" id="finance-search" placeholder="Search vendor or document no." oninput="renderFinanceTable()" autocomplete="off">
           <select class="filter-select" id="finance-dept-filter" onchange="renderFinanceTable()">
@@ -1063,6 +1065,11 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
           </select>
           <button type="button" class="btn btn-ghost" onclick="refreshAll()">Refresh</button>
         </div>
+    </div>
+    <div class="subview active" id="finance-sub-pending">
+    <div class="card">
+      <div class="toolbar-row">
+        <h2 style="margin:0;">Awaiting Finance Review</h2>
       </div>
       <div class="currency-totals" id="finance-totals"></div>
       <table class="data-table">
@@ -1070,6 +1077,8 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
         <tbody id="finance-table-body"></tbody>
       </table>
     </div>
+    </div>
+    <div class="subview" id="finance-sub-history">
     <div class="card">
       <div class="toolbar-row">
         <h2 style="margin:0;">Finance History</h2>
@@ -1108,6 +1117,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
         <thead><tr><th>Document Number</th><th>Department</th><th>Vendor</th><th>Amount</th><th>Outcome</th><th>Verification</th><th>Decided</th><th>Payment ref.</th><th><label class="bc-tick" title="Tick / untick every eligible row currently shown"><input type="checkbox" id="bc-select-all" onchange="handleBCSelectAll(this)"> Recorded in BC</label></th></tr></thead>
         <tbody id="finance-history-body"></tbody>
       </table>
+    </div>
     </div>
   </div>
 
@@ -4166,7 +4176,7 @@ function renderPaymentReview(){
   const rows = all.filter(r => matchesKeyword(r, kw) &&
       (st === 'open' ? !r.payMethod : st === 'done' ? !!r.payMethod : true) && (!mf || r.payMethod === mf))
     .sort((a, b) => (b.financeDecisionDate || '').localeCompare(a.financeDecisionDate || ''));
-  renderCurrencyTotals('pr-totals', rows.filter(r => !r.payMethod));
+  renderCurrencyTotals('pr-totals', rows, true);   // totals follow the rows listed, paid or not
   body.innerHTML = rows.length ? rows.map(r => {
     const id = r.id;
     let statusCell, actionCell;
@@ -4513,7 +4523,7 @@ async function moveFilesToApprovalFolder(record, approvalIso){
 
 /* Totals per currency for a list of requests: one tile per currency (SGD, MYR first, then any others),
    so amounts in different currencies are never added together. Respects the current department filter. */
-function renderCurrencyTotals(elId, rows){
+function renderCurrencyTotals(elId, rows, onlyPresent){
   const el = document.getElementById(elId);
   if (!el) return;
   const totals = {};
@@ -4525,7 +4535,7 @@ function renderCurrencyTotals(elId, rows){
   });
   const order = ['SGD', 'MYR'];
   Object.keys(totals).forEach(c => { if (order.indexOf(c) === -1) order.push(c); });
-  const show = order.filter(c => totals[c] || c === 'SGD' || c === 'MYR');
+  const show = order.filter(c => totals[c] || ((!onlyPresent || !rows.length) && (c === 'SGD' || c === 'MYR')));
   el.innerHTML = show.map(c => {
     const t = totals[c];
     const ent = c === 'MYR' ? ' · MY entity' : (c === 'SGD' ? ' · SG entity' : '');
@@ -4633,6 +4643,14 @@ function renderFinanceTable(){
   ).join('') : '<tr class="empty-row"><td colspan="9">' + (histEntity || histFrom || histTo ? 'No history matches these filters.' : 'No history yet.') + '</td></tr>';
 }
 
+function switchFinanceSubtab(name){
+  document.querySelectorAll('#view-finance .subtab-btn').forEach(b => {
+    const on = b.dataset.subview === name;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('#view-finance .subview').forEach(v => v.classList.toggle('active', v.id === 'finance-sub-' + name));
+}
 /* ---- Analytics ---- */
 function isPrivilegedViewer(){
   return isFinanceUser() || approverDepartments().length > 0 || isSeniorApprover() || isAdminUser();
