@@ -803,6 +803,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
             <option value="Operations">Operations</option>
             <option value="HR Admin">HR Admin</option>
             <option value="Carbon Credit">Carbon Credit</option>
+            <option value="Process Improvement">Process Improvement</option>
           </select>
         </div>
         <div class="field-row">
@@ -921,6 +922,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
             <option value="Operations">Operations</option>
             <option value="HR Admin">HR Admin</option>
             <option value="Carbon Credit">Carbon Credit</option>
+            <option value="Process Improvement">Process Improvement</option>
           </select>
           <select class="filter-select" id="approvals-verify-filter" onchange="renderApprovalsTable()">
             <option value="">All verification statuses</option>
@@ -1054,6 +1056,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
             <option value="Operations">Operations</option>
             <option value="HR Admin">HR Admin</option>
             <option value="Carbon Credit">Carbon Credit</option>
+            <option value="Process Improvement">Process Improvement</option>
           </select>
           <select class="filter-select" id="finance-verify-filter" onchange="renderFinanceTable()">
             <option value="">All verification statuses</option>
@@ -1154,6 +1157,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
           <option value="Operations">Operations</option>
           <option value="HR Admin">HR Admin</option>
           <option value="Carbon Credit">Carbon Credit</option>
+          <option value="Process Improvement">Process Improvement</option>
         </select>
       </div>
     </div>
@@ -1257,7 +1261,7 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
   <div class="view" id="view-admin">
     <div class="card" id="admin-list-warning" style="display:none; border-left: 3px solid var(--warn); background: var(--warn-bg);">
       <strong>The "AP System Roles" list wasn't found on this site.</strong>
-      <div class="field-hint" style="margin-top:6px;">Create a SharePoint list named exactly <code>AP System Roles</code> on the same site as your requests list, with columns: <code>RoleType</code> (Choice: "Department Approver", "Senior Approver", "Finance Team", "Requester Department"), <code>Department</code> (Choice: Digital Growth &amp; Branding/Strategic Partnerships &amp; Events/Operations/HR Admin/Carbon Credit — leave blank for Finance Team and Senior Approver rows), <code>Email</code> (Single line of text). Then click Recheck below.</div>
+      <div class="field-hint" style="margin-top:6px;">Create a SharePoint list named exactly <code>AP System Roles</code> on the same site as your requests list, with columns: <code>RoleType</code> (Choice: "Department Approver", "Senior Approver", "Finance Team", "Requester Department"), <code>Department</code> (Choice: Digital Growth &amp; Branding/Strategic Partnerships &amp; Events/Operations/HR Admin/Carbon Credit/Process Improvement — leave blank for Finance Team and Senior Approver rows), <code>Email</code> (Single line of text). Then click Recheck below.</div>
       <div class="btn-row" style="justify-content:flex-start; margin-top:10px;">
         <button type="button" class="btn btn-ghost" onclick="recheckRolesList()">Recheck</button>
       </div>
@@ -1633,7 +1637,8 @@ const DEPARTMENTS = {
   "Strategic Partnerships & Events": { approverEmail: "" },
   "Operations": { approverEmail: "" },
   "HR Admin":   { approverEmail: "" },
-  "Carbon Credit": { approverEmail: "" } // set the real approver in the User Management tab
+  "Carbon Credit": { approverEmail: "" }, // set the real approver in the User Management tab
+  "Process Improvement": { approverEmail: "" }
 };
 /* Company-wide higher-level approver. When the requester is themselves a department approver, the request is
    routed here instead of the department approver (see resolveApproverEmail()). Fallback only - the "Senior
