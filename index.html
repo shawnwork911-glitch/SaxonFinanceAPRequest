@@ -1157,6 +1157,14 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
 
   <!-- ============ ANALYTICS ============ -->
   <div class="view" id="view-analytics">
+    <div class="card">
+      <div class="card-head"><h2>Status breakdown</h2></div>
+      <div id="analytics-status-chart"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Requests submitted per month</h2></div>
+      <div id="analytics-trend-chart"></div>
+    </div>
     <div class="subtab-bar">
       <div class="subtabs" role="tablist">
         <button type="button" class="subtab-btn active" role="tab" data-subview="total" onclick="switchAnalyticsSubtab('total')">Total Request</button>
@@ -1203,14 +1211,6 @@ html.desk-nav-hidden #tabs{transform:translateX(-100%);visibility:hidden;}
           <tbody id="analytics-list-body"></tbody>
         </table>
       </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Status breakdown</h2></div>
-      <div id="analytics-status-chart"></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Requests submitted per month</h2></div>
-      <div id="analytics-trend-chart"></div>
     </div>
     </div>
 
@@ -5084,6 +5084,7 @@ function analyticsListFilterDef(key){
   return ANALYTICS_LIST_FILTERS[key] || null;
 }
 function toggleAnalyticsListFilter(key){
+  switchAnalyticsSubtab('total');   // the list lives on the Total Request tab; the status bars sit above both tabs
   setAnalyticsListFilter(analyticsListFilter === key ? null : key, true);
 }
 function setAnalyticsListFilter(key, scroll){
