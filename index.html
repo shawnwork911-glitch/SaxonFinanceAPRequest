@@ -2946,13 +2946,24 @@ function setBusy(btn, busy, busyLabel){
    temporary copy (e.g. opened straight from an Outlook/WhatsApp attachment or a zip), reading
    it later at save time fails with "A requested file or directory could not be found…".
    Snapshotting it here means the upload no longer depends on the original still existing. */
+/* A file named .pdf must really be a PDF. A saved sign-in / "Working..." web page can carry a .pdf name and
+   would upload without complaint, then fail to open for the approver and Finance. */
+function isBrokenPdf(name, buf){
+  if (!/\.pdf$/i.test(name)) return false;
+  const head = String.fromCharCode.apply(null, new Uint8Array(buf.slice(0, 1024)));   // the %PDF- marker sits in the first 1 KB
+  return head.indexOf('%PDF-') === -1;
+}
+function brokenPdfMessage(names){
+  return 'Not a valid PDF, so not attached: ' + names.join(', ') + '. Download the file again (use the Download button), check that it opens, then attach it.';
+}
 async function snapshotFiles(fileList, group){
   const out = [], failed = [];
-  const tooBig = [];
+  const tooBig = [], broken = [];
   for (const f of Array.from(fileList)) {
     if (f.size > MAX_FILE_BYTES) { tooBig.push(f.name); continue; }
     try {
       const buf = await f.arrayBuffer();
+      if (isBrokenPdf(f.name, buf)) { broken.push(f.name); continue; }
       const copy = new File([buf], f.name, { type: f.type, lastModified: f.lastModified });
       copy.docGroup = group || 'Other';
       out.push(copy);
@@ -2965,6 +2976,7 @@ async function snapshotFiles(fileList, group){
   } else if (failed.length) {
     showToast('Could not read: ' + failed.join(', ') + '. Save the file to a normal folder on your computer (e.g. Desktop), then attach it again.', 'error');
   }
+  if (broken.length) showToast(brokenPdfMessage(broken), 'error');
   return out;
 }
 document.getElementById('f-payment-terms').innerHTML = paymentTermOptionsHtml('');
@@ -3143,6 +3155,7 @@ document.getElementById('f-po-files').addEventListener('change', async (e) => {
   if (!picked.length) return;
   const snaps = await snapshotFiles(picked, 'PO');
   e.target.value = '';
+  if (!snaps.length) return;
   setPoMsg('Reading ' + snaps.length + ' PO file(s)…');
   const problems = [];
   let added = 0, mismatchWarn = false, termWarn = false;
@@ -7437,7 +7450,11 @@ function arRenderPreview(){
 async function arAddFiles(input, target){
   const list = AR[target];
   for (const f of Array.from(input.files || [])) {
-    try { const buf = await f.arrayBuffer(); list.push(new File([buf], f.name, { type: f.type })); }   // snapshot the bytes now, in case the original moves
+    try {
+      const buf = await f.arrayBuffer();                        // snapshot the bytes now, in case the original moves
+      if (isBrokenPdf(f.name, buf)) { showToast(brokenPdfMessage([f.name]), 'error'); continue; }
+      list.push(new File([buf], f.name, { type: f.type }));
+    }
     catch (e) { showToast('Could not read "' + f.name + '": ' + e.message, 'error'); }
   }
   input.value = '';
