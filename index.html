@@ -2618,13 +2618,24 @@ function needsVerifyAttention(record){
   const v = verifyStatusOf(record).toLowerCase();
   return v === 'discrepancy found' || v === 'incomplete';
 }
+/* Verification notes, one point per line: a line that says things matched is green, anything else (a failed check, late/early submission, missing, unreadable) is red. */
+function verifyNoteLineIsOk(line){
+  const t = String(line || '').toLowerCase();
+  if (/(mismatch|not match|no match|discrepan|incomplete|missing|unreadable|unable|cannot|can't|\bvs\b|beyond|exceed|after due|before due|late|overdue|expired|differs?)/.test(t)) return false;
+  return /\bmatch(es|ed)?\b/.test(t);
+}
+function verifyNotesHtml(n){
+  return String(n || '').split(/\r?\n/).filter(function(l){ return l.trim(); }).map(function(l){
+    return '<div style="color:' + (verifyNoteLineIsOk(l) ? 'var(--good)' : 'var(--bad)') + ';">' + escapeHtml(l.trim()) + '</div>';
+  }).join('');
+}
 /* Table cell: the badge, plus the VerificationNotes underneath when status is Discrepancy Found / Incomplete. */
 function verifyCell(record){
   let html = verifyPill(record);
   if (needsVerifyAttention(record)) {
     const n = String(record.verificationNotes || '').trim();
-    html += '<div class="small" style="margin-top:4px; max-width:240px; white-space:pre-wrap; color:var(--bad);">' +
-      (n ? escapeHtml(n) : '<span class="muted">No notes provided.</span>') + '</div>';
+    html += '<div class="small" style="margin-top:4px; max-width:240px;">' +
+      (n ? verifyNotesHtml(n) : '<span class="muted">No notes provided.</span>') + '</div>';
   }
   return html;
 }
@@ -5321,8 +5332,8 @@ function baseDetailGrid(record){
         (record.verificationDate ? ' <span class="muted small">' + fmtDateTime(record.verificationDate) + '</span>' : '') +
         (canMarkChecked(record) ? '<div style="margin-top:6px;"><button type="button" class="btn btn-ghost" id="btn-mark-checked" style="padding:5px 12px; font-size:12.5px;" onclick="handleMarkChecked(\'' + record.id + '\')">Mark as Checked</button></div>' : '') + '</div>' +
       (needsVerifyAttention(record)
-        ? '<div class="full" style="padding:10px 12px; border-radius:8px; background:var(--bad-bg); color:var(--bad);"><div class="k" style="color:var(--bad);">Verification notes</div><div style="white-space:pre-wrap;">' +
-            (record.verificationNotes ? escapeHtml(record.verificationNotes) : 'No notes provided.') + '</div></div>'
+        ? '<div class="full" style="padding:10px 12px; border-radius:8px; background:var(--line);"><div class="k">Verification notes</div><div>' +
+            (record.verificationNotes ? verifyNotesHtml(record.verificationNotes) : 'No notes provided.') + '</div></div>'
         : (record.verificationNotes ? '<div class="full"><div class="k">Verification notes</div><div style="white-space:pre-wrap;">' + escapeHtml(record.verificationNotes) + '</div></div>' : '')) +
       (isFinanceUser() && record.status === STATUS.PROCESSED
         ? '<div><div class="k">Recorded in BC <span class="muted small">(Finance only)</span></div>' + bcCheckboxHtml(record, true) + '</div>'
