@@ -3678,6 +3678,8 @@ async function wiseList(){
    anything else (Failed, Not Processed, Rejected, Error, Cancelled, blank ...) means nothing reached Wise, so a retry is allowed. */
 function wiseIsSent(status){ return /^(transfer created|draft in wise|paid|check wise)/i.test(String(status || '').trim()); }
 function wiseIsInFlight(status){ return /^(queued|processing)/i.test(String(status || '').trim()); }
+/* Wise accepts only English letters, numbers, spaces and hyphens in the transfer reference. */
+function wiseCleanRef(v){ return String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 -]/g, '-'); }
 /* Turns the raw Wise / Power Automate failure text (long JSON) into one short sentence the user can act on. */
 function wiseFriendlyError(raw){
   const t = String(raw || '').trim();
@@ -3685,6 +3687,7 @@ function wiseFriendlyError(raw){
   const FIELD = { 'address.country':'Country', 'address.city':'City', 'address.postCode':'Post code', 'address.firstLine':'Address line 1', 'accountHolderName':'Account holder name',
     'details.swiftCode':'SWIFT code', 'swiftCode':'SWIFT code', 'address.state':'State', 'details.accountNumber':'Account number', 'details.iban':'IBAN', 'details.IBAN':'IBAN', 'details.sortCode':'Sort code', 'details.abartn':'ABA routing number', 'details.bsbCode':'BSB code' };
   const nice = p => FIELD[p] || FIELD[String(p).replace(/^.*?(details\..*)$/, '$1')] || p;
+  if (/"field"\s*:\s*"paymentReference"/.test(t)) return 'Wise rejected the reference on the transfer. Use only letters, numbers, spaces and hyphens, then send again.';
   // Wise validation errors: "message":"...","path":"address.country"
   const errs = [];
   const re = /"code"\s*:\s*"([^"]*)"\s*,\s*"message"\s*:\s*"([^"]*)"\s*,\s*"path"\s*:\s*"([^"]*)"/g; let m;
@@ -3730,6 +3733,10 @@ function wiseScanBoxHtml(record){
     '<div class="field-hint" id="wise-scan-note" style="margin-top:6px;">Reads the bank details and supplier address in your browser; nothing is sent anywhere. You can check and edit every box before sending.</div>' +
   '</div>';
 }
+function wiseRefInput(el){
+  const at = el.selectionStart, clean = wiseCleanRef(el.value).slice(0, 35);
+  if (clean !== el.value) { el.value = clean; el.setSelectionRange(at, at); }
+}
 function wisePanelHtml(record){
   if (!isFinanceUser()) return '';
   return '<hr class="section-divider"><div id="wise-panel">' +
@@ -3742,7 +3749,7 @@ function wisePanelHtml(record){
     wiseScanBoxHtml(record) +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Account holder name <span class="req">*</span></label><input class="text-field" id="wise-holder" value="' + escapeHtml(record.vendorName || '') + '"></div>' +
-      '<div class="field-row"><label class="field-label">Reference on the transfer</label><input class="text-field" id="wise-ref" maxlength="35" value="' + escapeHtml(String(record.invoiceNumber || record.requestId || '').slice(0, 35)) + '"></div>' +
+      '<div class="field-row"><label class="field-label">Reference on the transfer</label><input class="text-field" id="wise-ref" maxlength="35" oninput="wiseRefInput(this)" value="' + escapeHtml(wiseCleanRef(record.invoiceNumber || record.requestId).slice(0, 35)) + '"><div class="field-hint">Letters, numbers, spaces and hyphens only. Other characters change to a hyphen.</div></div>' +
     '</div>' +
     '<div class="grid-2">' +
       '<div class="field-row"><label class="field-label">Recipient account type <span class="req">*</span></label>' +
@@ -4097,7 +4104,7 @@ async function wiseSubmit(){
   if (!record || !isFinanceUser()) return;
   const btn = document.getElementById('wise-send-btn');
   const holder = document.getElementById('wise-holder').value.trim();
-  const ref = document.getElementById('wise-ref').value.trim();
+  const ref = wiseCleanRef(document.getElementById('wise-ref').value).slice(0, 35).trim();
   if (!holder) { showToast('Please enter the account holder name.', 'error'); return; }
   const read = wiseReadDetails();
   if (!read) return;
